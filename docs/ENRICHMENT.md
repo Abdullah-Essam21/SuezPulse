@@ -7,6 +7,11 @@ work is recorded in §11.14 (Phase 2, port semantics), §15 (Phase 3, daemon
 robustness), §16 (Phase 4, reference freshness), §17 (Phase 5, retention and
 maintenance) and §18 (Phase 6, long-run validation).
 
+> **Simplification note.** The Phase 5 maintenance CLI (`maintenance.py`), the
+> Phase 6 soak harness (`soak.py`, `tests/test_soak.py`,
+> `docs/SOAK_RUNBOOK.md`) and `reset_data.py` were removed in a later cleanup.
+> §17 and §18 are retained as the historical design record.
+
 ## Phase status
 
 | Phase | Scope | Status |

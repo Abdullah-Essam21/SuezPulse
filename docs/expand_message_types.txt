@@ -1,6 +1,0 @@
-Please review our existing maritime AIS pipeline implementation and expand it to capture essential operational and contextual data (Tier 1 and Tier 2 message types) from the aisstream.io API. 
-
-Specifically, update the pipeline to:
-1. Broaden the subscription message types to include Class B vessels (StandardClassBPositionReport, ExtendedClassBPositionReport), Aids to Navigation (AidsToNavigationReport), and dynamic voyage/destination updates.
-2. Design and implement new Silver and Gold layer tables (or extend existing ones) to ingest, parse, validate, and store these specific additional message streams.
-3. Ensure all dynamic voyage information (such as changing destinations, ETAs, and draught updates) and auxiliary data from the MetaData block are fully preserved for advanced maritime analytics.

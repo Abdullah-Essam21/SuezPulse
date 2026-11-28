@@ -89,26 +89,25 @@ python-dotenv>=1.0
 | `publish.py` | ~6 KB | Publishes Gold to a reader-safe serving artifact |
 | `quality.py` | ~25 KB | Read-only Phase 9 warehouse data-quality audit + CLI |
 | `analytics.py` | ~24 KB | Read-only Phase 10 analytical validation report + CLI |
-| `maintenance.py` | ~17 KB | Opt-in Bronze retention, checkpoint and warehouse size report |
-| `soak.py` | ~57 KB | Offline multi-day/multi-region soak + full-refresh comparison |
-| `reset_data.py` | ~7 KB | Wipes all data for a clean restart (lock-aware) |
 | `settings.py` | ~2 KB | Shared path defaults + logging setup |
 | `sql/00_reset.sql` | ~1.2 KB | Destructive reset for `--full-refresh` |
 | `sql/10_schema.sql` | ~14.5 KB | Silver + Gold DDL (idempotent, self-migrating) |
 | `sql/20_silver_load.sql` | ~28.3 KB | Bronze → Silver parsing/validation (five streams) |
 | `sql/30_gold_load.sql` | ~23.0 KB | Silver → Gold star schema build (six steps) |
 | `tests/test_smoke.py` | ~6 KB | Offline schema/transform/publish smoke suite |
-| `tests/test_soak.py` | ~14 KB | Offline Phase 6 soak-harness tests |
 | `requirements.txt` | ~200 B | Python dependencies |
 | `.env.example` | ~3.0 KB | Documented configuration template |
 | `docs/STAR_SCHEMA.md` | ~8 KB | Reference for the Gold tables |
-| `docs/SOAK_RUNBOOK.md` | ~15 KB | Offline soak guide and live multi-day/multi-region runbook |
 
 *Sizes are approximate; `docs/` also holds the spec and this design record.*
 
+> **Simplification note.** The Phase 5 maintenance CLI (`maintenance.py`), the
+> Phase 6 soak harness (`soak.py`, `tests/test_soak.py`,
+> `docs/SOAK_RUNBOOK.md`) and `reset_data.py` were removed in a later cleanup.
+> The Phase 5/6 sections below are retained as the historical design record.
+
 **Files that were NOT created by me (pre-existing user work):**
 - `docs/ais_pipeline_specification.md` — the source spec
-- `docs/expand_message_types.txt` — the requirements note driving section 16
 - `.env` — the user's real configuration (contains a live API key; git-ignored)
 - `data/maritime_prod.duckdb` — the user's live warehouse
 - `data/logs/` — created as a side effect of running the daemon
@@ -806,7 +805,7 @@ python ingest.py
 ::    duckdb.connect("data/maritime_serving.duckdb", read_only=True)
 ```
 
-Standalone / maintenance use:
+Standalone use:
 
 ```bat
 :: transform only (requires the daemon to be STOPPED - it takes the write lock)
@@ -814,16 +813,6 @@ python transform.py --publish
 
 :: rebuild Gold from all Bronze
 python transform.py --full-refresh --publish
-
-:: warehouse size report (read-only) and opt-in Bronze retention
-python maintenance.py
-python maintenance.py --prune-bronze --dry-run
-python maintenance.py --prune-bronze --days 30 --yes
-python maintenance.py --checkpoint
-
-:: offline multi-day/multi-region soak (temp database, no daemon, no API key)
-python soak.py
-python soak.py --days 7 --vessels-per-region 3 --report soak_report.json
 ```
 
 Example dashboard query against the serving copy:

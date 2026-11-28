@@ -29,9 +29,6 @@ publish.py       # Publishes Gold to a reader-safe serving artifact
 reference.py     # External reference loader/validator (enrichment Phase 1)
 quality.py       # Read-only warehouse data-quality audit (enrichment Phase 9)
 analytics.py     # Read-only analytical validation report (enrichment Phase 10)
-maintenance.py   # Opt-in Bronze retention + checkpoint/size report
-soak.py          # Offline multi-day/multi-region soak + full-refresh comparison
-reset_data.py    # Lock-aware wipe for a clean restart
 settings.py      # Shared path defaults + logging
 requirements.txt
 .env.example     # Documented configuration template
@@ -424,76 +421,7 @@ many rows are printed; every query is still fully evaluated so the true row
 count is reported. The live warehouse and serving copy both return `PASS` with
 17/17 queries.
 
-## Retention and maintenance (hardening Phase 5)
-
-`maintenance.py` reports where the warehouse space goes and, only when asked,
-prunes old Bronze rows. With no action flag it is read-only and changes nothing.
-It never runs automatically, and the default retention policy keeps every row.
-
-```bat
-:: report only: file/WAL size, reusable blocks, Bronze/DLQ range, watermark
-python maintenance.py
-
-:: preview a 30-day prune without deleting anything
-python maintenance.py --prune-bronze --dry-run
-
-:: delete Bronze rows older than 30 days (asks first)
-python maintenance.py --prune-bronze
-
-:: non-interactive, e.g. from a scheduler
-python maintenance.py --prune-bronze --days 14 --yes
-
-:: flush the write-ahead log into the database file
-python maintenance.py --checkpoint
-```
-
-The daemon must be stopped: DuckDB grants one read-write process per database
-file, and the report's read-only connection is refused while the daemon holds
-it. Pruning is watermark-safe: it never deletes a row at or after
-`transform_state.last_received_at`, so unprocessed Bronze is preserved. If the
-watermark is older than the requested cutoff, the cutoff is clamped to the
-watermark; if Bronze has rows and no watermark exists, the command refuses.
-A prune is followed by `CHECKPOINT`.
-
-`CHECKPOINT` flushes the WAL; it does not shrink the database file. DuckDB
-frees deleted blocks for reuse (`PRAGMA database_size` shows them as free) but
-does not compact the file, and `VACUUM` does not reclaim file size in 1.5.6, so
-the CLI does not offer it. Reclaiming file size needs an export/rebuild.
-Pruning is irreversible: `transform.py --full-refresh` can only rebuild from
-the Bronze rows that still exist. `dead_letter_queue` is reported but not
-pruned.
-
-## Long-run validation (hardening Phase 6)
-
-`soak.py` is an offline, deterministic harness. It generates synthetic
-Singapore, Rotterdam, Houston and Shanghai traffic, runs many incremental
-transform cycles with an outage/catch-up, prunes Bronze safely, publishes a
-serving artifact and audits the result. It then rebuilds the same fixture with
-one `--full-refresh` transform and compares every Gold table.
-
-```bat
-:: 3 days, 4 regions, temporary database
-python soak.py
-
-:: keep the database and write the full JSON report
-python soak.py --db soak.duckdb --keep --report soak_report.json
-
-:: larger run
-python soak.py --days 7 --vessels-per-region 3
-```
-
-It never starts the daemon, never reads the API key and refuses the live
-warehouse/serving paths. The report lists every acceptance criterion; a run is
-`PASS` only when the transform cycles, quality audit, analytics report, port
-calls, maritime-area coverage, serving publish, watermark-safe prune and
-incremental-vs-full-refresh comparison all pass.
-
-The companion [`docs/SOAK_RUNBOOK.md`](docs/SOAK_RUNBOOK.md) covers the
-operational multi-day/multi-region live soak: pre-flight, bounding boxes,
-monitoring cadence, acceptance criteria, failure handling, shutdown and
-security.
-
-## Maintenance commands
+## Transform commands
 
 ```bat
 :: transform + publish once (the daemon must be stopped: it holds the write lock)
@@ -501,13 +429,6 @@ python transform.py --publish
 
 :: rebuild Silver/Gold from all Bronze
 python transform.py --full-refresh --publish
-
-:: report warehouse size and opt-in Bronze retention (see above)
-python maintenance.py
-
-:: wipe all runtime data (asks first; use --dry-run to preview)
-python reset_data.py --dry-run
-python reset_data.py
 ```
 
 ## Tests
@@ -567,17 +488,13 @@ boxes, message types and serving mode. The most important ones:
   timestamps — are recorded in
   [`docs/IMPLEMENTATION_NOTES.md` §24](docs/IMPLEMENTATION_NOTES.md#24-known-limitations-and-production-hardening)
   with the planned hardening phase for each. Port jitter and broad destination
-  codes were addressed in Phase 2, reference freshness in Phase 4, Bronze
-  retention is now the opt-in `maintenance.py` command (Phase 5), and the
-  long-run multi-day/multi-region validation is `soak.py` plus the
-  [`soak runbook`](docs/SOAK_RUNBOOK.md) (Phase 6).
+  codes were addressed in Phase 2 and reference freshness in Phase 4.
 
 ## Documentation
 
 - [`docs/ais_pipeline_specification.md`](docs/ais_pipeline_specification.md) — original specification
 - [`docs/AIS Enrichment Pipeline Specification.md`](docs/AIS%20Enrichment%20Pipeline%20Specification.md) — enrichment spec and phase plan
 - [`docs/ENRICHMENT.md`](docs/ENRICHMENT.md) - enrichment implementation record (Phases 1-10 plus hardening §15-§18)
-- [`docs/SOAK_RUNBOOK.md`](docs/SOAK_RUNBOOK.md) — offline soak harness and live multi-day/multi-region runbook
 - [`docs/IMPLEMENTATION_NOTES.md`](docs/IMPLEMENTATION_NOTES.md) — design record, deviations, gotchas
 - [`docs/STAR_SCHEMA.md`](docs/STAR_SCHEMA.md) — Gold table reference
 - [`datasets/README.md`](datasets/README.md) — external source provenance, licenses and checksums
