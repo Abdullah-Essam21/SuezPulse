@@ -87,8 +87,6 @@ python-dotenv>=1.0
 | `ingest.py` | ~33 KB | Bronze ingestion daemon + orchestration of the other stages |
 | `transform.py` | ~9 KB | Silver/Gold transform runner (CLI + importable API) |
 | `publish.py` | ~6 KB | Publishes Gold to a reader-safe serving artifact |
-| `quality.py` | ~25 KB | Read-only Phase 9 warehouse data-quality audit + CLI |
-| `analytics.py` | ~24 KB | Read-only Phase 10 analytical validation report + CLI |
 | `settings.py` | ~2 KB | Shared path defaults + logging setup |
 | `sql/00_reset.sql` | ~1.2 KB | Destructive reset for `--full-refresh` |
 | `sql/10_schema.sql` | ~14.5 KB | Silver + Gold DDL (idempotent, self-migrating) |
@@ -103,8 +101,10 @@ python-dotenv>=1.0
 
 > **Simplification note.** The Phase 5 maintenance CLI (`maintenance.py`), the
 > Phase 6 soak harness (`soak.py`, `tests/test_soak.py`,
-> `docs/SOAK_RUNBOOK.md`) and `reset_data.py` were removed in a later cleanup.
-> The Phase 5/6 sections below are retained as the historical design record.
+> `docs/SOAK_RUNBOOK.md`), `reset_data.py`, the Phase 9 quality audit
+> (`quality.py`, `tests/test_quality.py`) and the Phase 10 analytics report
+> (`analytics.py`, `tests/test_analytics.py`) were removed in a later cleanup.
+> Their sections below are retained as the historical design record.
 
 **Files that were NOT created by me (pre-existing user work):**
 - `docs/ais_pipeline_specification.md` — the source spec

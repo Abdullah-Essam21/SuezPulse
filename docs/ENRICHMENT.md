@@ -9,8 +9,10 @@ maintenance) and §18 (Phase 6, long-run validation).
 
 > **Simplification note.** The Phase 5 maintenance CLI (`maintenance.py`), the
 > Phase 6 soak harness (`soak.py`, `tests/test_soak.py`,
-> `docs/SOAK_RUNBOOK.md`) and `reset_data.py` were removed in a later cleanup.
-> §17 and §18 are retained as the historical design record.
+> `docs/SOAK_RUNBOOK.md`), `reset_data.py`, the Phase 9 quality audit
+> (`quality.py`, `tests/test_quality.py`) and the Phase 10 analytics report
+> (`analytics.py`, `tests/test_analytics.py`) were removed in a later cleanup.
+> Their sections are retained as the historical design record.
 
 ## Phase status
 

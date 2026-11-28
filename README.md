@@ -27,8 +27,6 @@ ingest.py        # Bronze ingestion daemon + orchestration
 transform.py     # Bronze -> Silver -> Gold runner (CLI + importable API)
 publish.py       # Publishes Gold to a reader-safe serving artifact
 reference.py     # External reference loader/validator (enrichment Phase 1)
-quality.py       # Read-only warehouse data-quality audit (enrichment Phase 9)
-analytics.py     # Read-only analytical validation report (enrichment Phase 10)
 settings.py      # Shared path defaults + logging
 requirements.txt
 .env.example     # Documented configuration template
@@ -349,77 +347,6 @@ JOIN dim_vessel v USING (mmsi)
 WHERE v.vessel_name = 'BYD JINAN'
 ORDER BY d.date;
 ```
-
-## Data quality audit (enrichment Phase 9)
-
-`quality.py` runs a read-only integrity audit over the finished star schema. The
-per-phase validators check each table as it is built; this audit adds the
-cross-cutting checks from the Phase 9 specification and can target either the
-warehouse or the serving copy. It never writes.
-
-```bat
-:: recommended: audit the serving copy (safe while the daemon runs)
-python quality.py --db data\maritime_serving.duckdb
-
-:: audit the warehouse and save the full report
-python quality.py --db data\maritime_prod.duckdb --json report.json
-
-:: run the audit as part of a transform
-python transform.py --db data\maritime_prod.duckdb --quality-report
-```
-
-The 30 checks cover:
-
-| Category | Checks | Examples |
-|---|---|---|
-| Referential integrity | 9 | `fact_port_calls.port_key -> dim_port`, `maritime_area_key -> dim_maritime_area`, every fact's `mmsi -> dim_vessel` |
-| Uniqueness | 6 | `dim_port.port_code`, `dim_maritime_area.source_area_id`, `fact_port_calls.port_call_key`, the daily `(mmsi, date_key)` grain |
-| Temporal integrity | 4 | `arrival < departure`, `previous_timestamp <= timestamp`, `elapsed_seconds >= 0` |
-| Geographic integrity | 6 | latitude/longitude ranges on positions, port calls, activity, ports, areas and AtoN |
-| Movement integrity | 5 | impossible speeds/distances, zero-time jumps, flagged anomalies, flag consistency |
-
-The overall status is `PASS`, `WARN`, `FAIL` or `SKIP`:
-
-- `FAIL` — a real integrity violation; the CLI exits `1`.
-- `WARN` — only the movement anomalies Phase 4 intentionally keeps and flags.
-- `PASS` — every check is clean.
-- `SKIP` — the required tables do not exist yet (a partially built database).
-
-The flag-consistency check uses `AIS_MAX_PLAUSIBLE_SPEED_KNOTS`. Run the audit
-after a transform, or pass `--max-plausible-speed-knots`, so stored flags and
-the audit share the same ceiling. The live warehouse and serving copy both
-report `PASS` with 30/30 checks and 0 violations.
-
-## Analytical validation (enrichment Phase 10)
-
-`analytics.py` proves the finished model answers the specification's analytical
-questions. It runs 17 named, read-only queries grouped into five sections and
-prints a compact report. It adds no tables and changes no pipeline behaviour.
-
-```bat
-:: recommended: run against the serving copy (safe while the daemon runs)
-python analytics.py --db data\maritime_serving.duckdb
-
-:: save the full report, or run one section
-python analytics.py --db data\maritime_prod.duckdb --json report.json
-python analytics.py --section ports --section voyages --limit 20
-```
-
-| Section | Questions answered |
-|---|---|
-| `vessel_movement` | distance per vessel, most active, longest stationary, most AIS gaps |
-| `maritime_traffic` | observations per maritime area, unique vessels per area, traffic by day |
-| `ports` | visits per port, vessels behind each call, dwell time, repeat visits |
-| `voyages` | reported destinations, destination presence, hours between port calls |
-| `data_quality` | destination matches, area coverage, significant speed differences |
-
-The overall status is `PASS` (every query ran), `PARTIAL` (some tables are
-missing) or `SKIP` (the database is empty). An `EMPTY` result for one question
-is valid — the short Singapore snapshot has no AIS gaps, no repeat port visits
-and no two-call vessels — and does not lower the status. `--limit` controls how
-many rows are printed; every query is still fully evaluated so the true row
-count is reported. The live warehouse and serving copy both return `PASS` with
-17/17 queries.
 
 ## Transform commands
 

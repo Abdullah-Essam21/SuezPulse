@@ -3358,15 +3358,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Serving Parquet directory (default: %(default)s).",
     )
     parser.add_argument(
-        "--quality-report",
-        action="store_true",
-        help=(
-            "After the transform, run the Phase 9 warehouse data-quality "
-            "audit and log it. Exits 1 when a FAIL-severity check has "
-            "violations."
-        ),
-    )
-    parser.add_argument(
         "--log-level",
         default=os.environ.get("AIS_LOG_LEVEL", "INFO"),
         help="Logging level (default: %(default)s).",
@@ -3410,33 +3401,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 parquet_dir=args.serving_parquet_dir,
             )
 
-        if args.quality_report:
-            import quality
-
-            report = quality.run_checks(con)
-            if report["status"] == quality.FAIL:
-                LOG.error(
-                    "Data quality audit: %s | %s",
-                    report["status"],
-                    report["notes"],
-                )
-            else:
-                LOG.info(
-                    "Data quality audit: %s | %s",
-                    report["status"],
-                    report["notes"],
-                )
-            for check in report["checks"]:
-                if check["status"] in (quality.FAIL, quality.WARN):
-                    LOG.warning(
-                        "  %s %s: %s violation(s) - %s",
-                        check["status"],
-                        check["name"],
-                        check["violations"],
-                        check["description"],
-                    )
-            if report["status"] == quality.FAIL:
-                return 1
     finally:
         con.close()
 
