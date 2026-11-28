@@ -1,0 +1,31 @@
+# Local configuration - contains the real API key. Never commit this.
+.env
+
+# Runtime output (warehouse, serving copies, logs)
+data/
+*.duckdb
+*.duckdb.wal
+*.duckdb.tmp
+*.wal
+*.tmp
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Test/scratch output
+.pytest_tmp/
+
+# Raw reference downloads that reference.py never opens.  The loader reads the
+# CSV parts and the EEZ shapefile only, so keep those and skip the bulk formats.
+datasets/artifacts/release/txt/
+datasets/artifacts/release/UNLOCODE.ttl
+datasets/artifacts/release/UNLOCODE CodeList.mdb
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

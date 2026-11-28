@@ -1,0 +1,52 @@
+AIS Enrichment Pipeline — Remaining Issues & Edge Cases
+
+1. Unresolved voyage_id Link on fact_position_reports
+- Neither ENRICHMENT.md nor IMPLEMENTATION_NOTES.md implements the voyage_id foreign key on fact_position_reports that appeared in Section 26 of the draft spec.
+- Voyage changes are currently stored in fact_voyage_updates, cached on dim_vessel (latest state), and matched at port-call time via ASOF lookup (reported_at <= arrival_timestamp).
+- If direct voyage attribution on every position report is still required, an explicit ASOF lookup rule and schema migration are still needed; otherwise, remove voyage_id from the draft spec to keep documentation aligned.
+
+2. In-Port Jitter & Dense Port Clusters
+- Port detection uses a single global radius (AIS_PORT_DETECTION_RADIUS_NM, default 3.0 nm) and splits a presence run whenever the nearest port changes or a ping falls outside the radius.
+- In dense port clusters (such as Singapore, where terminals like SGTPG, SGSEB, SGKEP, SGBKM, SGPUB, and SGPAP sit within a few nautical miles of each other), GPS berth drift or overlapping radii can cause a stationary vessel's nearest port to alternate or fragment a single visit into multiple short calls.
+- Additionally, vessels reporting a broader UN/LOCODE (e.g., SGSIN) while berthed at a specific terminal code (e.g., SGTPG) currently record destination_match_status = UNMATCHED.
+
+3. Whole-Vessel Rebuild Cost as History Grows
+- Incremental runs rebuild all activity segments, port calls, and daily roll-ups for the entire history of every affected MMSI whenever new position rows arrive.
+- This is fast and safe for short snapshots, but as active vessels accumulate months or years of high-frequency pings, repeatedly recalculating full vessel histories on every 60-second cycle will increase CPU, memory, and I/O overhead.
+
+4. Unbounded Bronze Storage Growth
+- raw_ais_stream currently appends indefinitely with no rolling retention or pruning job implemented (e.g., the 30-day pruning window noted in the base spec).
+- Over long 24/7 runs, the raw JSON table will dominate database file size and backup/WAL overhead.
+
+5. Port-Reference Reload Detection Edge Case
+- Phase 7 and Phase 8 invalidation markers detect port-reference updates using max(dim_port.source_loaded_at).
+- If a port reference table is updated or patched without advancing source_loaded_at, downstream position port proximity, port calls, and daily metrics will not automatically re-enrich unless --full-refresh is run.
+
+6. Reassigned Surrogate Keys on Rebuilds
+- activity_id (fact_vessel_activity) and port_call_key (fact_port_calls) are sequence-generated and reassigned whenever a vessel is rebuilt.
+- Downstream dashboards, alerts, or external notes must not treat these keys as permanent IDs across runs; use natural composite keys (e.g., mmsi + port_key + arrival_timestamp) for persistent references.
+
+7. Limited Live Capture Window for Edge-Case Validation
+- Live warehouse validation was performed on a ~25-minute Singapore Strait snapshot (317 position facts, 0 signal gaps, 0 invalid movements, 29 of 30 port calls still open).
+- Multi-day port stays, repeat visits, cross-midnight daily proration, and real-world AIS signal gaps have been verified in offline unit tests, but still require validation against a multi-day, multi-region live stream.
+
+8. [CRITICAL] Single-Process Daemon Crashes & Abrupt Stops Skipping Final Flush/Publish
+- Because ingest.py runs ingestion, Gold transforms, and serving publishing in a single process to work around DuckDB's exclusive file lock, an unhandled exception or abrupt termination (e.g., force kill or service stop timeout) can bypass graceful shutdown and leave recent buffered/flushed data unpublished to the serving artifact.
+- Process supervisors (such as NSSM) must allow enough graceful shutdown time for queue draining, draining/completing in-flight refresh cycles, and executing the final refresh/publish step.
+
+9. [CRITICAL] Transform Cycle Overrunning Refresh Cadence & Lock/Memory Contention
+- Running transforms and serving publishes inside the same process as ingestion means a slow transform cycle—caused by growing fact tables, spatial lookups, or large per-MMSI rebuilds—shares memory and database activity with ongoing Bronze writes.
+- If transform runtime approaches or exceeds AIS_TRANSFORM_INTERVAL_SECONDS (default 60s), refresh cycles can fall behind or contend for resources during active ingestion.
+
+10. [HIGH] Destructive DELETE + INSERT Rebuilds & DuckDB File/WAL Bloat
+- Repeatedly deleting and re-inserting whole-vessel activity segments, port calls, and daily rows rewrites blocks over time and can cause database file or WAL bloat if periodic checkpoints/compaction are not accounted for during long-running operation.
+
+11. [HIGH] Spatial Index / CRS Persistence & Reference vs. Ingestion Write-Lock Contention
+- DuckDB's spatial extension does not persist CRS metadata across connections, and R-tree indexes can degrade under heavy updates/deletes; in addition, reference.py requires the warehouse write lock, which can conflict with an active ingest.py process unless coordinated or run against a copy/maintenance window.
+
+12. [MEDIUM] Out-of-Order / Fallback Timestamps Shifting Adjacent Movement Rows
+- When AIS timestamps are missing or unparseable and fall back to received_at—or when batched/delayed frames arrive out of order—ordering by (timestamp_utc, report_id) remains deterministic, but delayed arrivals can still shift previous_timestamp_utc, elapsed_seconds, and derived speeds on neighboring observations.
+
+13. [LOW] Voyage Snapshot Timing vs. Actual Destination Truth
+- fact_voyage_updates records snapshots only on state changes with forward-filled non-null values, and port calls match against the latest voyage report at or before arrival_timestamp.
+- If a vessel updates its destination after arrival or never broadcasts static/voyage data, destination_match_status reflects only what was known up to arrival rather than actual voyage intent.

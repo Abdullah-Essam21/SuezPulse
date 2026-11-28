@@ -1,0 +1,5 @@
+# Gold load uses MERGE INTO, introduced in DuckDB 1.4.0. Pinned to the version
+# this project was verified on.
+duckdb==1.5.6
+websockets>=13.0
+python-dotenv>=1.0

@@ -1,0 +1,47 @@
+1. Rebuild Cost per Active Ship as History Grows
+
+Right now, when a ship (mmsi) gets new position rows, your derived tables (fact_vessel_activity, fact_port_calls, and fact_daily_vessel_activity) don't just append the new rows—they delete and recalculate that ship's entire history from the start.
+
+Why you did it that way (and why it's smart now)
+AIS data is messy:
+- A late message might arrive out of order and change the distance/speed between two earlier pings.
+- A vessel might stay inside a port radius across a batch boundary, so a new ping extends an already-open port call instead of starting a new one.
+- A segment or signal gap might cross midnight and affect daily totals.
+
+Rebuilding the whole ship ensures those edge cases never get out of sync.
+
+What happens as history grows
+Suppose an active cargo ship sends a position every few minutes for 6 months or 2 years:
+- Day 1: The ship has 500 rows. Rebuilding all 500 rows takes milliseconds.
+- Month 6: The ship has 80,000 rows. Every time one new batch arrives for that ship, the pipeline scans and rebuilds all 80,000 rows again.
+- If 2,000 ships are active in a run, you're repeatedly re-processing millions of historical rows that haven't changed.
+
+When it becomes an issue—and how people usually handle it
+- When it matters: Once total row counts get large and pipeline runtime or memory starts creeping up during incremental runs.
+- How it's solved later (if needed): Instead of rebuilding from the beginning of time, you rebuild from a lookback window (for example, from the earliest affected timestamp or the last N days/hours, or only open port calls) while leaving settled historical rows untouched.
+
+--------------------------------------------------------------------------------
+
+2. Reassigned Surrogate Keys on Rebuilds
+
+A surrogate key is an artificial ID (usually an auto-incrementing number or sequence) created by your database/warehouse rather than coming from the source data—like activity_id in fact_vessel_activity or port_call_key in fact_port_calls.
+
+What happens in your model
+In your schema, activity_id and port_call_key are sequence-generated, and reassigned when the vessel is rebuilt.
+
+That means a specific port visit at Rotterdam on Tuesday might have:
+- port_call_key = 412 after Run #1.
+- port_call_key = 987 after Run #2 (for example, if a new ping came in for that ship and triggered a rebuild of its calls).
+
+(By contrast, port_key in dim_port and maritime_area_key in dim_maritime_area are designed to stay stable across incremental reloads.)
+
+Why that can be a trap
+- Safe if only your dashboard or notebook queries the latest tables fresh each time.
+- Risky if anything outside the rebuild stores or references port_call_key or activity_id—for instance:
+  - An external tool, note, or spreadsheet that bookmarked port_call_key = 412.
+  - A downstream table or alert that saved activity_id = 105 expecting it to still point to that exact same segment tomorrow.
+  - Trying to track "did this exact port_call_key change between yesterday and today?" across runs.
+
+How to avoid surprises
+- Treat activity_id and port_call_key purely as row identifiers within the current built state, not permanent IDs across rebuilds.
+- If you ever need a stable identifier for a port call or activity segment across runs, you'd build a natural/deterministic key from attributes that define the event (such as mmsi + port_key + arrival_timestamp), rather than relying on the sequence number.
