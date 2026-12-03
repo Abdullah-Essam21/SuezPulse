@@ -29,3 +29,6 @@ datasets/artifacts/release/UNLOCODE CodeList.mdb
 .idea/
 Thumbs.db
 .DS_Store
+
+# Power BI files (not tracked for now)
+*.pbix
