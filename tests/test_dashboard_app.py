@@ -51,6 +51,8 @@ class DashboardAppTest(unittest.TestCase):
         data.load_port_directory.clear()
         data.load_voyages.clear()
         data.load_aton.clear()
+        data.load_daily_trends.clear()
+        data.load_coverage.clear()
 
     def _run_app(self) -> AppTest:
         app = AppTest.from_file(APP_PATH, default_timeout=30)
@@ -414,6 +416,117 @@ class DashboardAppTest(unittest.TestCase):
         )
         metrics = {metric.label: metric.value for metric in app.metric}
         self.assertEqual(metrics["Voyage updates"], "4")
+
+    def _open_daily(self) -> AppTest:
+        app = self._run_app()
+        app.radio[0].set_value("Daily trends and coverage").run()
+        self.assertEqual(len(app.exception), 0)
+        return app
+
+    def test_daily_page_renders_kpis_and_sections(self) -> None:
+        app = self._open_daily()
+        self.assertEqual(app.selectbox[0].value, "")
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Active vessel-days"], "5")
+        self.assertEqual(metrics["Total distance (daily sum)"], "17.0 nm")
+        self.assertEqual(metrics["Total activity minutes"], "100.0 min")
+        self.assertEqual(metrics["Total signal gap minutes"], "6.0 min")
+        self.assertEqual(metrics["Average reported speed"], "6.0 kn")
+        self.assertEqual(metrics["Port calls"], "3")
+
+        labels = [subheader.value for subheader in app.subheader]
+        for label in (
+            "Active vessels per day",
+            "Distance per day",
+            "Activity minutes per day by movement type",
+            "Port calls per day",
+            "Signal gap minutes per day",
+            "Top 10 vessels by distance",
+            "Coverage",
+            "Transponder class comparison",
+        ):
+            self.assertIn(label, labels)
+
+        self.assertEqual(len(app.dataframe), 2)
+        self.assertEqual(len(app.dataframe[0].value), 27)
+        self.assertEqual(len(app.dataframe[1].value), 2)
+
+    def test_daily_vessel_selection_changes_kpis(self) -> None:
+        app = self._open_daily()
+        app.selectbox[0].set_value("111111111").run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Active vessel-days"], "2")
+        self.assertEqual(metrics["Total distance (daily sum)"], "12.0 nm")
+        self.assertEqual(metrics["Total activity minutes"], "80.0 min")
+        self.assertEqual(metrics["Total signal gap minutes"], "5.0 min")
+        self.assertEqual(metrics["Average reported speed"], "5.5 kn")
+        self.assertEqual(metrics["Port calls"], "2")
+
+    def test_daily_date_filter_changes_kpis(self) -> None:
+        app = self._open_daily()
+        app.date_input[0].set_value(date(2024, 1, 1))
+        app.date_input[1].set_value(date(2024, 1, 1)).run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Active vessel-days"], "2")
+        self.assertEqual(metrics["Total distance (daily sum)"], "12.0 nm")
+        self.assertEqual(metrics["Total activity minutes"], "70.0 min")
+        self.assertEqual(metrics["Total signal gap minutes"], "3.0 min")
+        self.assertEqual(metrics["Average reported speed"], "5.5 kn")
+        self.assertEqual(metrics["Port calls"], "1")
+
+        app.date_input[0].set_value(date(2024, 1, 2))
+        app.date_input[1].set_value(date(2024, 1, 2)).run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Active vessel-days"], "3")
+        self.assertEqual(metrics["Total distance (daily sum)"], "5.0 nm")
+        self.assertEqual(metrics["Total activity minutes"], "30.0 min")
+        self.assertEqual(metrics["Total signal gap minutes"], "3.0 min")
+        self.assertEqual(metrics["Average reported speed"], "7.0 kn")
+        self.assertEqual(metrics["Port calls"], "2")
+
+    def test_daily_no_search_match_keeps_coverage(self) -> None:
+        app = self._open_daily()
+        next(
+            field for field in app.text_input if field.label == "Vessel search"
+        ).set_value("ZZZ").run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Active vessel-days"], "0")
+        self.assertEqual(metrics["Total distance (daily sum)"], "0.0 nm")
+        self.assertEqual(metrics["Average reported speed"], "No data")
+
+        infos = [info.value for info in app.info]
+        self.assertIn("No daily activity in the selected period.", infos)
+        self.assertIn("No port calls in the selected period.", infos)
+        self.assertIn("No vessel distance in the selected period.", infos)
+
+        # Coverage and the transponder table still render.
+        self.assertEqual(len(app.dataframe), 2)
+        self.assertEqual(len(app.dataframe[0].value), 27)
+        self.assertEqual(len(app.dataframe[1].value), 2)
+        self.assertEqual(len(app.selectbox), 0)
+
+    def test_daily_transponder_empty_state(self) -> None:
+        con = duckdb.connect(self.db_path)
+        con.execute("DELETE FROM fact_position_reports")
+        con.close()
+        self._clear_caches()
+
+        app = self._open_daily()
+        self.assertIn(
+            "No position data for a class comparison.",
+            [info.value for info in app.info],
+        )
+        self.assertEqual(len(app.dataframe), 1)
+        self.assertEqual(len(app.dataframe[0].value), 27)
 
 
 if __name__ == "__main__":

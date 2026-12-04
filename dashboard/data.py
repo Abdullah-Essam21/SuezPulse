@@ -25,6 +25,19 @@ load_dotenv(PROJECT_ROOT / ".env")
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "maritime_serving.duckdb"
 CACHE_TTL_SECONDS = 30
 
+GOLD_TABLES = [
+    "dim_vessel",
+    "dim_port",
+    "dim_maritime_area",
+    "dim_date",
+    "dim_aid_to_navigation",
+    "fact_position_reports",
+    "fact_voyage_updates",
+    "fact_vessel_activity",
+    "fact_daily_vessel_activity",
+    "fact_port_calls",
+]
+
 
 @dataclass(frozen=True)
 class QueryError:
@@ -104,6 +117,27 @@ class AtonData:
 
     locations: pd.DataFrame
     type_counts: pd.DataFrame
+
+
+@dataclass
+class DailyTrendsData:
+    """Everything the Daily trends page needs for one filter combination."""
+
+    kpis: dict[str, Any]
+    active_vessels_per_day: pd.DataFrame
+    distance_per_day: pd.DataFrame
+    activity_minutes_per_day: pd.DataFrame
+    port_calls_per_day: pd.DataFrame
+    signal_gap_per_day: pd.DataFrame
+    top_vessels_by_distance: pd.DataFrame
+
+
+@dataclass
+class CoverageData:
+    """Coverage checks and transponder comparison for the full serving copy."""
+
+    coverage: pd.DataFrame
+    transponder_comparison: pd.DataFrame
 
 
 def db_path() -> Path:
@@ -1352,3 +1386,456 @@ def load_aton() -> AtonData | QueryError:
         return type_counts
 
     return AtonData(locations=locations, type_counts=type_counts)
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def load_daily_trends(
+    start_date: date,
+    end_date: date,
+    vessel_search: str,
+    mmsi: str,
+) -> DailyTrendsData | QueryError:
+    """Load the Daily trends page data for one filter combination."""
+    daily_where, daily_params = _daily_where(start_date, end_date, vessel_search)
+    position_where, position_params = _position_where(
+        start_date, end_date, vessel_search
+    )
+    call_where, call_params = _call_where(start_date, end_date, vessel_search)
+    if mmsi:
+        daily_where += " AND f.mmsi = ?"
+        daily_params.append(mmsi)
+        position_where += " AND p.mmsi = ?"
+        position_params.append(mmsi)
+        call_where += " AND c.mmsi = ?"
+        call_params.append(mmsi)
+
+    queries: dict[str, tuple[str, list[Any]]] = {
+        "kpis": (
+            f"""
+            WITH daily AS (
+                SELECT * FROM fact_daily_vessel_activity f
+                WHERE {daily_where}
+            ),
+            positions AS (
+                SELECT * FROM fact_position_reports p
+                WHERE {position_where}
+            ),
+            calls AS (
+                SELECT * FROM fact_port_calls c
+                WHERE {call_where}
+            )
+            SELECT
+                (SELECT count(*) FROM daily) AS active_vessel_days,
+                (SELECT coalesce(sum(distance_traveled_nm), 0)
+                 FROM daily) AS total_distance_nm,
+                (SELECT coalesce(sum(
+                    coalesce(moving_minutes, 0)
+                    + coalesce(stationary_minutes, 0)
+                    + coalesce(slow_movement_minutes, 0)
+                    + coalesce(high_speed_minutes, 0)
+                ), 0) FROM daily) AS total_activity_minutes,
+                (SELECT coalesce(sum(signal_gap_minutes), 0)
+                 FROM daily) AS total_signal_gap_minutes,
+                (SELECT avg(speed_over_ground) FROM positions
+                 WHERE speed_over_ground IS NOT NULL)
+                    AS average_speed_knots,
+                (SELECT count(*) FROM calls) AS port_calls
+            """,
+            daily_params + position_params + call_params,
+        ),
+        "active_vessels_per_day": (
+            f"""
+            SELECT
+                d.date AS date,
+                count(*) AS active_vessels
+            FROM fact_daily_vessel_activity f
+            JOIN dim_date d ON d.date_key = f.date_key
+            WHERE {daily_where}
+            GROUP BY d.date
+            ORDER BY d.date
+            """,
+            daily_params,
+        ),
+        "distance_per_day": (
+            f"""
+            SELECT
+                d.date AS date,
+                coalesce(sum(f.distance_traveled_nm), 0) AS distance_nm
+            FROM fact_daily_vessel_activity f
+            JOIN dim_date d ON d.date_key = f.date_key
+            WHERE {daily_where}
+            GROUP BY d.date
+            ORDER BY d.date
+            """,
+            daily_params,
+        ),
+        "activity_minutes_per_day": (
+            f"""
+            WITH daily AS (
+                SELECT
+                    f.date_key,
+                    f.moving_minutes,
+                    f.stationary_minutes,
+                    f.slow_movement_minutes,
+                    f.high_speed_minutes
+                FROM fact_daily_vessel_activity f
+                WHERE {daily_where}
+            ),
+            types AS (
+                SELECT * FROM (VALUES
+                    ('Moving', 1),
+                    ('Slow movement', 2),
+                    ('Stationary', 3),
+                    ('High speed', 4)
+                ) AS t(movement_type, type_order)
+            )
+            SELECT
+                d.date AS date,
+                t.movement_type,
+                coalesce(sum(
+                    CASE t.movement_type
+                        WHEN 'Moving' THEN f.moving_minutes
+                        WHEN 'Slow movement' THEN f.slow_movement_minutes
+                        WHEN 'Stationary' THEN f.stationary_minutes
+                        WHEN 'High speed' THEN f.high_speed_minutes
+                    END
+                ), 0) AS minutes
+            FROM daily f
+            CROSS JOIN types t
+            JOIN dim_date d ON d.date_key = f.date_key
+            GROUP BY d.date, t.movement_type, t.type_order
+            ORDER BY d.date, t.type_order
+            """,
+            daily_params,
+        ),
+        "port_calls_per_day": (
+            f"""
+            SELECT
+                CAST(date_trunc('day', c.arrival_timestamp) AS DATE) AS date,
+                count(*) AS port_calls
+            FROM fact_port_calls c
+            WHERE {call_where}
+            GROUP BY 1
+            ORDER BY 1
+            """,
+            call_params,
+        ),
+        "signal_gap_per_day": (
+            f"""
+            SELECT
+                d.date AS date,
+                coalesce(sum(f.signal_gap_minutes), 0)
+                    AS signal_gap_minutes
+            FROM fact_daily_vessel_activity f
+            JOIN dim_date d ON d.date_key = f.date_key
+            WHERE {daily_where}
+            GROUP BY d.date
+            ORDER BY d.date
+            """,
+            daily_params,
+        ),
+        "top_vessels_by_distance": (
+            f"""
+            SELECT
+                f.mmsi,
+                coalesce(nullif(trim(v.vessel_name), ''), f.mmsi)
+                    AS vessel_name,
+                coalesce(sum(f.distance_traveled_nm), 0) AS distance_nm
+            FROM fact_daily_vessel_activity f
+            LEFT JOIN dim_vessel v ON v.mmsi = f.mmsi
+            WHERE {daily_where}
+            GROUP BY f.mmsi, v.vessel_name
+            ORDER BY distance_nm DESC, vessel_name
+            LIMIT 10
+            """,
+            daily_params,
+        ),
+    }
+
+    results: dict[str, pd.DataFrame] = {}
+    for name, (sql, params) in queries.items():
+        result = query_df(sql, params)
+        if isinstance(result, QueryError):
+            return result
+        results[name] = result
+
+    row = results["kpis"].iloc[0]
+    kpis = {
+        "active_vessel_days": row["active_vessel_days"],
+        "total_distance_nm": row["total_distance_nm"],
+        "total_activity_minutes": row["total_activity_minutes"],
+        "total_signal_gap_minutes": row["total_signal_gap_minutes"],
+        "average_speed_knots": row["average_speed_knots"],
+        "port_calls": row["port_calls"],
+    }
+    return DailyTrendsData(
+        kpis=kpis,
+        active_vessels_per_day=results["active_vessels_per_day"],
+        distance_per_day=results["distance_per_day"],
+        activity_minutes_per_day=results["activity_minutes_per_day"],
+        port_calls_per_day=results["port_calls_per_day"],
+        signal_gap_per_day=results["signal_gap_per_day"],
+        top_vessels_by_distance=results["top_vessels_by_distance"],
+    )
+
+
+def _coverage_value(value: Any, total: int | None = None) -> str:
+    """Format a coverage count, optionally with a share of the total."""
+    if value is None or pd.isna(value):
+        return "No data"
+    count = int(value)
+    text = f"{count:,}"
+    if total is None:
+        return text
+    if total == 0:
+        return f"{text} (n/a)"
+    return f"{text} ({count / total * 100:.1f}%)"
+
+
+def _coverage_range(start: Any, end: Any) -> str:
+    """Format the position date range for the coverage table."""
+    if start is None or end is None or pd.isna(start) or pd.isna(end):
+        return "No data"
+    start_text = pd.Timestamp(start).strftime("%Y-%m-%d %H:%M")
+    end_text = pd.Timestamp(end).strftime("%Y-%m-%d %H:%M")
+    return f"{start_text} to {end_text} UTC"
+
+
+def _coverage_timestamp(value: Any) -> str:
+    """Format one timestamp for the coverage table."""
+    if value is None or pd.isna(value):
+        return "No data"
+    return pd.Timestamp(value).strftime("%Y-%m-%d %H:%M UTC")
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def load_coverage() -> CoverageData | QueryError:
+    """Load coverage checks and the transponder comparison for the full copy."""
+    row_counts = query_df(
+        """
+        SELECT 'dim_vessel' AS table_name, count(*) AS rows FROM dim_vessel
+        UNION ALL SELECT 'dim_port', count(*) FROM dim_port
+        UNION ALL SELECT 'dim_maritime_area', count(*) FROM dim_maritime_area
+        UNION ALL SELECT 'dim_date', count(*) FROM dim_date
+        UNION ALL SELECT 'dim_aid_to_navigation', count(*)
+            FROM dim_aid_to_navigation
+        UNION ALL SELECT 'fact_position_reports', count(*)
+            FROM fact_position_reports
+        UNION ALL SELECT 'fact_voyage_updates', count(*)
+            FROM fact_voyage_updates
+        UNION ALL SELECT 'fact_vessel_activity', count(*)
+            FROM fact_vessel_activity
+        UNION ALL SELECT 'fact_daily_vessel_activity', count(*)
+            FROM fact_daily_vessel_activity
+        UNION ALL SELECT 'fact_port_calls', count(*) FROM fact_port_calls
+        """
+    )
+    if isinstance(row_counts, QueryError):
+        return row_counts
+
+    metrics = query_df(
+        """
+        WITH positions AS (
+            SELECT * FROM fact_position_reports
+        ),
+        position_mmsis AS (
+            SELECT DISTINCT mmsi FROM positions
+        ),
+        named AS (
+            SELECT p.mmsi, v.vessel_name
+            FROM position_mmsis p
+            LEFT JOIN dim_vessel v ON v.mmsi = p.mmsi
+        )
+        SELECT
+            (SELECT count(*) FROM positions) AS positions,
+            (SELECT count(*) FROM positions
+             WHERE maritime_area_key IS NOT NULL) AS positions_with_area,
+            (SELECT count(*) FROM positions
+             WHERE within_port_radius IS TRUE) AS positions_inside_port,
+            (SELECT count(*) FROM positions
+             WHERE speed_over_ground IS NOT NULL) AS positions_with_speed,
+            (SELECT count(*) FROM position_mmsis) AS position_mmsis,
+            (SELECT count(*) FROM named
+             WHERE vessel_name IS NOT NULL
+               AND trim(vessel_name) <> '') AS position_mmsis_named,
+            (SELECT count(*) FROM fact_voyage_updates) AS voyage_updates,
+            (SELECT count(*) FROM fact_voyage_updates
+             WHERE eta_resolved_at IS NOT NULL) AS voyage_updates_with_eta,
+            (SELECT count(*) FROM fact_port_calls) AS port_calls,
+            (SELECT count(*) FROM fact_port_calls
+             WHERE destination_match_status = 'MATCHED')
+                AS port_calls_matched,
+            (SELECT count(DISTINCT mmsi) FROM dim_vessel
+             WHERE NOT regexp_matches(mmsi, '^[0-9]{9}$'))
+                AS non_9_digit_mmsi,
+            (SELECT min(timestamp_utc) FROM fact_position_reports)
+                AS min_position_ts,
+            (SELECT max(timestamp_utc) FROM fact_position_reports)
+                AS max_position_ts,
+            (SELECT max(updated_at) FROM dim_vessel)
+                AS max_vessel_updated_at
+        """
+    )
+    if isinstance(metrics, QueryError):
+        return metrics
+
+    comparison = query_df(
+        """
+        SELECT
+            coalesce(transponder_class, 'Unknown') AS transponder_class,
+            count(*) AS positions,
+            count(DISTINCT mmsi) AS vessels,
+            avg(speed_over_ground) AS average_reported_speed_knots,
+            avg(calculated_speed_knots) AS average_calculated_speed_knots,
+            count(*) FILTER (WHERE is_signal_gap) AS signal_gaps,
+            count(*) FILTER (WHERE is_invalid_movement) AS invalid_movements
+        FROM fact_position_reports
+        GROUP BY 1
+        ORDER BY positions DESC, transponder_class
+        """
+    )
+    if isinstance(comparison, QueryError):
+        return comparison
+
+    counts = {
+        str(row.table_name): int(row.rows)
+        for row in row_counts.itertuples(index=False)
+    }
+    row = metrics.iloc[0]
+    positions = int(row["positions"])
+    position_mmsis = int(row["position_mmsis"])
+    voyage_updates = int(row["voyage_updates"])
+    port_calls = int(row["port_calls"])
+
+    coverage_rows: list[dict[str, str]] = []
+    for table in GOLD_TABLES:
+        coverage_rows.append(
+            {
+                "Section": "Gold tables",
+                "Check": table,
+                "Value": f"{counts.get(table, 0):,}",
+            }
+        )
+
+    coverage_rows.extend(
+        [
+            {
+                "Section": "Positions",
+                "Check": "Position date range",
+                "Value": _coverage_range(
+                    row["min_position_ts"], row["max_position_ts"]
+                ),
+            },
+            {
+                "Section": "Positions",
+                "Check": "With maritime area",
+                "Value": _coverage_value(
+                    row["positions_with_area"], positions
+                ),
+            },
+            {
+                "Section": "Positions",
+                "Check": "Without maritime area",
+                "Value": _coverage_value(
+                    positions - int(row["positions_with_area"]), positions
+                ),
+            },
+            {
+                "Section": "Positions",
+                "Check": "Inside any port radius",
+                "Value": _coverage_value(
+                    row["positions_inside_port"], positions
+                ),
+            },
+            {
+                "Section": "Positions",
+                "Check": "Outside any port radius",
+                "Value": _coverage_value(
+                    positions - int(row["positions_inside_port"]), positions
+                ),
+            },
+            {
+                "Section": "Positions",
+                "Check": "With reported speed",
+                "Value": _coverage_value(
+                    row["positions_with_speed"], positions
+                ),
+            },
+            {
+                "Section": "Positions",
+                "Check": "Without reported speed",
+                "Value": _coverage_value(
+                    positions - int(row["positions_with_speed"]), positions
+                ),
+            },
+            {
+                "Section": "Vessels",
+                "Check": "Position MMSIs",
+                "Value": f"{position_mmsis:,}",
+            },
+            {
+                "Section": "Vessels",
+                "Check": "With a name",
+                "Value": _coverage_value(
+                    row["position_mmsis_named"], position_mmsis
+                ),
+            },
+            {
+                "Section": "Vessels",
+                "Check": "Without a name",
+                "Value": _coverage_value(
+                    position_mmsis - int(row["position_mmsis_named"]),
+                    position_mmsis,
+                ),
+            },
+            {
+                "Section": "Voyage updates",
+                "Check": "With resolved ETA",
+                "Value": _coverage_value(
+                    row["voyage_updates_with_eta"], voyage_updates
+                ),
+            },
+            {
+                "Section": "Voyage updates",
+                "Check": "Without resolved ETA",
+                "Value": _coverage_value(
+                    voyage_updates - int(row["voyage_updates_with_eta"]),
+                    voyage_updates,
+                ),
+            },
+            {
+                "Section": "Port calls",
+                "Check": "With destination match",
+                "Value": _coverage_value(
+                    row["port_calls_matched"], port_calls
+                ),
+            },
+            {
+                "Section": "Port calls",
+                "Check": "Without destination match",
+                "Value": _coverage_value(
+                    port_calls - int(row["port_calls_matched"]), port_calls
+                ),
+            },
+            {
+                "Section": "MMSIs",
+                "Check": "Non-9-digit MMSIs",
+                "Value": _coverage_value(row["non_9_digit_mmsi"]),
+            },
+            {
+                "Section": "Freshness",
+                "Check": "Max position timestamp",
+                "Value": _coverage_timestamp(row["max_position_ts"]),
+            },
+            {
+                "Section": "Freshness",
+                "Check": "Max vessel updated at",
+                "Value": _coverage_timestamp(row["max_vessel_updated_at"]),
+            },
+        ]
+    )
+
+    return CoverageData(
+        coverage=pd.DataFrame(coverage_rows),
+        transponder_comparison=comparison,
+    )

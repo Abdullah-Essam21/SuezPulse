@@ -66,7 +66,8 @@ def create_serving_fixture(path: str) -> None:
             speed_difference_knots DOUBLE,
             is_signal_gap BOOLEAN,
             is_invalid_movement BOOLEAN,
-            maritime_area_key BIGINT
+            maritime_area_key BIGINT,
+            within_port_radius BOOLEAN
         )
         """
     )
@@ -128,7 +129,19 @@ def create_serving_fixture(path: str) -> None:
         """
         CREATE TABLE fact_daily_vessel_activity (
             date_key INTEGER,
-            mmsi VARCHAR
+            mmsi VARCHAR,
+            position_count BIGINT,
+            distance_traveled_nm DOUBLE,
+            moving_minutes DOUBLE,
+            stationary_minutes DOUBLE,
+            slow_movement_minutes DOUBLE,
+            high_speed_minutes DOUBLE,
+            signal_gap_minutes DOUBLE,
+            port_calls_count BIGINT,
+            unique_ports_visited BIGINT,
+            average_speed_knots DOUBLE,
+            maximum_speed_knots DOUBLE,
+            created_at TIMESTAMP
         )
         """
     )
@@ -208,7 +221,7 @@ def create_serving_fixture(path: str) -> None:
     )
     con.executemany(
         "INSERT INTO fact_position_reports VALUES "
-        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             (
                 "111111111",
@@ -224,6 +237,7 @@ def create_serving_fixture(path: str) -> None:
                 False,
                 False,
                 1,
+                True,
             ),
             (
                 "111111111",
@@ -239,6 +253,7 @@ def create_serving_fixture(path: str) -> None:
                 False,
                 False,
                 1,
+                True,
             ),
             (
                 "222222222",
@@ -253,7 +268,8 @@ def create_serving_fixture(path: str) -> None:
                 -1.0,
                 True,
                 True,
-                1,
+                None,
+                False,
             ),
         ],
     )
@@ -430,8 +446,90 @@ def create_serving_fixture(path: str) -> None:
         ],
     )
     con.executemany(
-        "INSERT INTO fact_daily_vessel_activity VALUES (?, ?)",
-        [(20240101, "111111111"), (20240102, "222222222")],
+        "INSERT INTO fact_daily_vessel_activity VALUES "
+        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                20240101,
+                "111111111",
+                2,
+                12.0,
+                30.0,
+                20.0,
+                10.0,
+                5.0,
+                2.0,
+                1,
+                1,
+                5.5,
+                6.0,
+                "2024-01-02 00:00:00",
+            ),
+            (
+                20240101,
+                "333333333",
+                1,
+                0.0,
+                5.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0,
+                0,
+                0.0,
+                0.0,
+                "2024-01-02 00:00:00",
+            ),
+            (
+                20240102,
+                "111111111",
+                1,
+                0.0,
+                0.0,
+                15.0,
+                0.0,
+                0.0,
+                3.0,
+                1,
+                1,
+                0.0,
+                0.0,
+                "2024-01-03 00:00:00",
+            ),
+            (
+                20240102,
+                "222222222",
+                1,
+                3.0,
+                10.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                7.0,
+                7.0,
+                "2024-01-03 00:00:00",
+            ),
+            (
+                20240102,
+                "333333333",
+                1,
+                2.0,
+                0.0,
+                0.0,
+                5.0,
+                0.0,
+                0.0,
+                0,
+                0,
+                0.0,
+                0.0,
+                "2024-01-03 00:00:00",
+            ),
+        ],
     )
     con.executemany(
         "INSERT INTO fact_vessel_activity VALUES (?, ?, ?, ?, ?)",

@@ -69,8 +69,9 @@ streamlit run dashboard/app.py
 ```
 
 Phase 1 covers the Overview page, Phase 2 covers the Vessel movement page,
-Phase 3 covers the Ports and calls page, and Phase 4 covers the Voyages and
-fleet page. The remaining page is a placeholder until its phase.
+Phase 3 covers the Ports and calls page, Phase 4 covers the Voyages and fleet
+page, and Phase 5 covers the Daily trends and coverage page. All five pages are
+complete.
 
 ## Read the data
 
