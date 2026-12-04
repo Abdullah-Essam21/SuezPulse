@@ -60,6 +60,30 @@ class MovementData:
     fleet_activity: pd.DataFrame
 
 
+@dataclass
+class PortFilterOptions:
+    """Choices for the Ports and calls local filters."""
+
+    countries: list[str]
+    ports: list[dict[str, Any]]
+    confidence_levels: list[str]
+
+
+@dataclass
+class PortCallData:
+    """Everything the Ports and calls page needs for one filter combination."""
+
+    kpis: dict[str, Any]
+    ports_map: pd.DataFrame
+    top_ports_by_calls: pd.DataFrame
+    top_ports_by_dwell: pd.DataFrame
+    calls_per_day: pd.DataFrame
+    confidence_counts: pd.DataFrame
+    match_counts: pd.DataFrame
+    calls: pd.DataFrame
+    repeat_visits: pd.DataFrame
+
+
 def db_path() -> Path:
     """Return the serving database path from the environment."""
     configured = os.getenv("DASHBOARD_DB_PATH")
@@ -245,6 +269,51 @@ def _fleet_activity_where(
         params.extend([start_date, end_date])
         if transponder_class != "Unknown":
             params.append(transponder_class)
+    return " AND ".join(clauses), params
+
+
+def _confidence_clause(
+    column: str, confidence_level: str
+) -> tuple[str, list[Any]]:
+    if confidence_level == "All":
+        return "", []
+    if confidence_level == "Unknown":
+        return f"{column} IS NULL", []
+    return f"{column} = ?", [confidence_level]
+
+
+def _port_call_where(
+    start_date: date,
+    end_date: date,
+    vessel_search: str,
+    country: str,
+    port_key: int,
+    confidence_level: str,
+) -> tuple[str, list[Any]]:
+    clauses = [
+        "c.arrival_timestamp >= ?",
+        "c.arrival_timestamp < ? + INTERVAL '1 day'",
+    ]
+    params: list[Any] = [start_date, end_date]
+    vessel_clause, vessel_params = _vessel_search_clause("c.mmsi", vessel_search)
+    if vessel_clause:
+        clauses.append(vessel_clause)
+        params.extend(vessel_params)
+    if country != "All":
+        clauses.append(
+            "c.port_key IN ("
+            "SELECT port_key FROM dim_port WHERE country_code = ?)"
+        )
+        params.append(country)
+    if port_key:
+        clauses.append("c.port_key = ?")
+        params.append(port_key)
+    confidence_clause, confidence_params = _confidence_clause(
+        "c.confidence_level", confidence_level
+    )
+    if confidence_clause:
+        clauses.append(confidence_clause)
+        params.extend(confidence_params)
     return " AND ".join(clauses), params
 
 
@@ -619,3 +688,340 @@ def load_movement(
         fleet_speed_pairs=results["fleet_speed_pairs"],
         fleet_activity=results["fleet_activity"],
     )
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def load_port_filter_options() -> PortFilterOptions | QueryError:
+    """Return country, port, and confidence choices for the Ports page."""
+    countries_result = query_df(
+        """
+        SELECT DISTINCT country_code
+        FROM dim_port
+        WHERE country_code IS NOT NULL
+        ORDER BY 1
+        """
+    )
+    if isinstance(countries_result, QueryError):
+        return countries_result
+
+    ports_result = query_df(
+        """
+        SELECT DISTINCT
+            p.port_key,
+            p.port_code,
+            p.port_name,
+            p.country_code
+        FROM fact_port_calls c
+        JOIN dim_port p ON p.port_key = c.port_key
+        ORDER BY p.country_code, p.port_name, p.port_code
+        """
+    )
+    if isinstance(ports_result, QueryError):
+        return ports_result
+
+    confidence_result = query_df(
+        """
+        SELECT DISTINCT coalesce(confidence_level, 'Unknown') AS confidence_level
+        FROM fact_port_calls
+        ORDER BY 1
+        """
+    )
+    if isinstance(confidence_result, QueryError):
+        return confidence_result
+
+    return PortFilterOptions(
+        countries=[str(value) for value in countries_result["country_code"]],
+        ports=[
+            {
+                "port_key": int(row.port_key),
+                "label": f"{row.port_name} ({row.port_code})",
+                "country_code": row.country_code,
+            }
+            for row in ports_result.itertuples(index=False)
+        ],
+        confidence_levels=[
+            str(value) for value in confidence_result["confidence_level"]
+        ],
+    )
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def load_port_calls(
+    start_date: date,
+    end_date: date,
+    vessel_search: str,
+    country: str,
+    port_key: int,
+    confidence_level: str,
+) -> PortCallData | QueryError:
+    """Load the Ports and calls page data for one filter combination."""
+    where, params = _port_call_where(
+        start_date,
+        end_date,
+        vessel_search,
+        country,
+        port_key,
+        confidence_level,
+    )
+
+    queries: dict[str, tuple[str, list[Any]]] = {
+        "kpis": (
+            f"""
+            SELECT
+                count(*) AS port_calls,
+                count(DISTINCT c.mmsi) AS unique_vessels,
+                count(DISTINCT c.port_key) AS unique_ports,
+                median(
+                    CASE WHEN c.is_open = false
+                         THEN c.duration_minutes END
+                ) AS median_dwell_minutes,
+                count(*) FILTER (WHERE c.is_open) AS open_calls,
+                count(*) FILTER (
+                    WHERE c.destination_match_status = 'MATCHED'
+                ) AS destination_matches
+            FROM fact_port_calls c
+            WHERE {where}
+            """,
+            params,
+        ),
+        "ports_map": (
+            f"""
+            SELECT
+                p.port_key,
+                p.port_code,
+                p.port_name,
+                p.country_code,
+                p.latitude,
+                p.longitude,
+                count(*) AS calls
+            FROM fact_port_calls c
+            JOIN dim_port p ON p.port_key = c.port_key
+            WHERE {where}
+            GROUP BY
+                p.port_key, p.port_code, p.port_name, p.country_code,
+                p.latitude, p.longitude
+            ORDER BY calls DESC, p.port_name
+            """,
+            params,
+        ),
+        "top_ports_by_calls": (
+            f"""
+            SELECT
+                p.port_code,
+                p.port_name,
+                p.country_code,
+                count(*) AS calls
+            FROM fact_port_calls c
+            JOIN dim_port p ON p.port_key = c.port_key
+            WHERE {where}
+            GROUP BY p.port_code, p.port_name, p.country_code
+            ORDER BY calls DESC, p.port_name
+            LIMIT 10
+            """,
+            params,
+        ),
+        "top_ports_by_dwell": (
+            f"""
+            SELECT
+                p.port_code,
+                p.port_name,
+                p.country_code,
+                median(c.duration_minutes) AS median_dwell_minutes,
+                count(*) AS closed_calls
+            FROM fact_port_calls c
+            JOIN dim_port p ON p.port_key = c.port_key
+            WHERE {where}
+              AND c.is_open = false
+              AND c.duration_minutes IS NOT NULL
+            GROUP BY p.port_code, p.port_name, p.country_code
+            ORDER BY median_dwell_minutes DESC, p.port_name
+            LIMIT 10
+            """,
+            params,
+        ),
+        "calls_per_day": (
+            f"""
+            SELECT
+                CAST(date_trunc('day', c.arrival_timestamp) AS DATE) AS date,
+                count(*) AS port_calls
+            FROM fact_port_calls c
+            WHERE {where}
+            GROUP BY 1
+            ORDER BY 1
+            """,
+            params,
+        ),
+        "confidence_counts": (
+            f"""
+            SELECT
+                coalesce(c.confidence_level, 'Unknown') AS confidence_level,
+                count(*) AS calls
+            FROM fact_port_calls c
+            WHERE {where}
+            GROUP BY 1
+            ORDER BY 2 DESC
+            """,
+            params,
+        ),
+        "match_counts": (
+            f"""
+            SELECT
+                coalesce(
+                    c.destination_match_status, 'Unknown'
+                ) AS destination_match_status,
+                count(*) AS calls
+            FROM fact_port_calls c
+            WHERE {where}
+            GROUP BY 1
+            ORDER BY 2 DESC
+            """,
+            params,
+        ),
+        "calls": (
+            f"""
+            SELECT
+                c.mmsi,
+                coalesce(
+                    nullif(trim(v.vessel_name), ''), c.mmsi
+                ) AS vessel_name,
+                p.port_code,
+                p.port_name,
+                p.country_code,
+                c.arrival_timestamp,
+                c.departure_timestamp,
+                c.duration_minutes,
+                c.positions_inside_port,
+                c.confidence_level,
+                c.is_open,
+                c.destination_match_status
+            FROM fact_port_calls c
+            LEFT JOIN dim_vessel v ON v.mmsi = c.mmsi
+            LEFT JOIN dim_port p ON p.port_key = c.port_key
+            WHERE {where}
+            ORDER BY c.arrival_timestamp DESC
+            LIMIT 5000
+            """,
+            params,
+        ),
+        "repeat_visits": (
+            f"""
+            WITH filtered AS (
+                SELECT
+                    c.mmsi,
+                    c.port_key,
+                    c.arrival_timestamp,
+                    c.departure_timestamp,
+                    c.is_open
+                FROM fact_port_calls c
+                WHERE {where}
+            ),
+            ordered AS (
+                SELECT
+                    f.*,
+                    lag(f.arrival_timestamp) OVER (
+                        PARTITION BY f.mmsi, f.port_key
+                        ORDER BY f.arrival_timestamp
+                    ) AS previous_arrival,
+                    lag(f.departure_timestamp) OVER (
+                        PARTITION BY f.mmsi, f.port_key
+                        ORDER BY f.arrival_timestamp
+                    ) AS previous_departure,
+                    lag(f.is_open) OVER (
+                        PARTITION BY f.mmsi, f.port_key
+                        ORDER BY f.arrival_timestamp
+                    ) AS previous_is_open
+                FROM filtered f
+            )
+            SELECT
+                o.mmsi,
+                coalesce(
+                    nullif(trim(v.vessel_name), ''), o.mmsi
+                ) AS vessel_name,
+                p.port_code,
+                p.port_name,
+                p.country_code,
+                o.port_key,
+                count(*) AS call_count,
+                min(o.arrival_timestamp) AS first_arrival,
+                max(o.arrival_timestamp) AS last_arrival,
+                median(
+                    date_diff(
+                        'second', o.previous_arrival, o.arrival_timestamp
+                    ) / 86400.0
+                ) AS median_days_between_arrivals,
+                median(
+                    CASE
+                        WHEN o.previous_is_open = false
+                         AND date_diff(
+                                'second',
+                                o.previous_departure,
+                                o.arrival_timestamp
+                             ) >= 0
+                        THEN date_diff(
+                                'second',
+                                o.previous_departure,
+                                o.arrival_timestamp
+                             ) / 3600.0
+                    END
+                ) AS median_hours_between_calls
+            FROM ordered o
+            LEFT JOIN dim_vessel v ON v.mmsi = o.mmsi
+            LEFT JOIN dim_port p ON p.port_key = o.port_key
+            GROUP BY
+                o.mmsi, v.vessel_name, o.port_key, p.port_code,
+                p.port_name, p.country_code
+            HAVING count(*) >= 2
+            ORDER BY call_count DESC, vessel_name, p.port_name
+            """,
+            params,
+        ),
+    }
+
+    results: dict[str, pd.DataFrame] = {}
+    for name, (sql, query_params) in queries.items():
+        result = query_df(sql, query_params)
+        if isinstance(result, QueryError):
+            return result
+        results[name] = result
+
+    row = results["kpis"].iloc[0]
+    kpis = {
+        "port_calls": row["port_calls"],
+        "unique_vessels": row["unique_vessels"],
+        "unique_ports": row["unique_ports"],
+        "median_dwell_minutes": row["median_dwell_minutes"],
+        "open_calls": row["open_calls"],
+        "destination_matches": row["destination_matches"],
+    }
+    return PortCallData(
+        kpis=kpis,
+        ports_map=results["ports_map"],
+        top_ports_by_calls=results["top_ports_by_calls"],
+        top_ports_by_dwell=results["top_ports_by_dwell"],
+        calls_per_day=results["calls_per_day"],
+        confidence_counts=results["confidence_counts"],
+        match_counts=results["match_counts"],
+        calls=results["calls"],
+        repeat_visits=results["repeat_visits"],
+    )
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def load_port_directory(search: str) -> pd.DataFrame | QueryError:
+    """Return the port reference directory, optionally narrowed by search."""
+    sql = """
+        SELECT port_code, port_name, country_code, latitude, longitude
+        FROM dim_port
+    """
+    params: list[Any] = []
+    term = search.strip()
+    if term:
+        sql += (
+            " WHERE port_code ILIKE ?"
+            " OR port_name ILIKE ?"
+            " OR country_code ILIKE ?"
+        )
+        pattern = f"%{term}%"
+        params = [pattern, pattern, pattern]
+    sql += " ORDER BY port_name, port_code"
+    return query_df(sql, params)

@@ -44,6 +44,9 @@ class DashboardAppTest(unittest.TestCase):
         data.load_overview.clear()
         data.load_vessel_options.clear()
         data.load_movement.clear()
+        data.load_port_filter_options.clear()
+        data.load_port_calls.clear()
+        data.load_port_directory.clear()
 
     def _run_app(self) -> AppTest:
         app = AppTest.from_file(APP_PATH, default_timeout=30)
@@ -56,7 +59,7 @@ class DashboardAppTest(unittest.TestCase):
         metrics = {metric.label: metric.value for metric in app.metric}
         self.assertEqual(metrics["Positions"], "3")
         self.assertEqual(metrics["Active vessels"], "2")
-        self.assertEqual(metrics["Port calls"], "2")
+        self.assertEqual(metrics["Port calls"], "3")
         self.assertEqual(metrics["Active days"], "2")
         self.assertEqual(len(app.subheader), 6)
 
@@ -165,6 +168,104 @@ class DashboardAppTest(unittest.TestCase):
             ["No vessels match the current search."],
         )
         self.assertEqual(len(app.selectbox), 0)
+
+    def _open_ports(self) -> AppTest:
+        app = self._run_app()
+        app.radio[0].set_value("Ports and calls").run()
+        self.assertEqual(len(app.exception), 0)
+        return app
+
+    def test_ports_page_renders_kpis_and_sections(self) -> None:
+        app = self._open_ports()
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Port calls"], "3")
+        self.assertEqual(metrics["Unique vessels with calls"], "2")
+        self.assertEqual(metrics["Unique ports with calls"], "2")
+        self.assertEqual(metrics["Median dwell"], "75.0 min")
+        self.assertEqual(metrics["Open calls"], "1")
+        self.assertEqual(metrics["Calls with destination match"], "1")
+
+        labels = [subheader.value for subheader in app.subheader]
+        for label in (
+            "Ports by call count",
+            "Top ports by calls",
+            "Top ports by median dwell",
+            "Calls per day",
+            "Confidence level distribution",
+            "Destination match status",
+            "Port calls",
+            "Repeat visits and turnaround",
+            "Port directory",
+        ):
+            self.assertIn(label, labels)
+
+        self.assertEqual(app.selectbox[0].value, "All")
+        self.assertEqual(app.selectbox[1].value, 0)
+        self.assertEqual(app.selectbox[2].value, "All")
+
+    def test_ports_country_and_confidence_filters(self) -> None:
+        app = self._open_ports()
+
+        app.selectbox[0].set_value("SG").run()
+        self.assertEqual(len(app.exception), 0)
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Port calls"], "2")
+        self.assertEqual(metrics["Unique vessels with calls"], "1")
+        self.assertEqual(metrics["Open calls"], "1")
+
+        app.selectbox[2].set_value("LOW").run()
+        self.assertEqual(len(app.exception), 0)
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Port calls"], "1")
+        self.assertEqual(metrics["Open calls"], "1")
+        self.assertEqual(metrics["Median dwell"], "No data")
+
+    def test_ports_port_filter_narrows_calls(self) -> None:
+        app = self._open_ports()
+        app.selectbox[1].set_value(20).run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Port calls"], "1")
+        self.assertEqual(metrics["Unique ports with calls"], "1")
+        self.assertEqual(metrics["Median dwell"], "30.0 min")
+
+    def test_ports_country_without_calls_shows_empty_states(self) -> None:
+        app = self._open_ports()
+        app.selectbox[0].set_value("US").run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Port calls"], "0")
+        self.assertEqual(metrics["Median dwell"], "No data")
+
+        infos = [info.value for info in app.info]
+        self.assertIn("No port calls in the selected period.", infos)
+        self.assertIn("No closed port calls in the selected period.", infos)
+        self.assertIn("No repeat visits in the selected period.", infos)
+
+        # The directory still renders even when no calls match.
+        self.assertEqual(len(app.dataframe), 1)
+        self.assertEqual(len(app.dataframe[0].value), 4)
+
+    def test_ports_directory_search(self) -> None:
+        app = self._open_ports()
+        self.assertEqual(len(app.dataframe), 3)
+
+        next(
+            field for field in app.text_input if field.label == "Search ports"
+        ).set_value("Singapore").run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(len(app.dataframe), 3)
+        self.assertEqual(len(app.dataframe[2].value), 1)
+
+        next(
+            field for field in app.text_input if field.label == "Search ports"
+        ).set_value("ZZZ").run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(len(app.dataframe), 2)
+        self.assertIn("No ports match the search.", [info.value for info in app.info])
 
 
 if __name__ == "__main__":

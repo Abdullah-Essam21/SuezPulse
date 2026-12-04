@@ -26,6 +26,18 @@ def create_serving_fixture(path: str) -> None:
     )
     con.execute(
         """
+        CREATE TABLE dim_port (
+            port_key BIGINT PRIMARY KEY,
+            port_code VARCHAR NOT NULL,
+            port_name VARCHAR NOT NULL,
+            country_code VARCHAR NOT NULL,
+            latitude DOUBLE NOT NULL,
+            longitude DOUBLE NOT NULL
+        )
+        """
+    )
+    con.execute(
+        """
         CREATE TABLE fact_position_reports (
             mmsi VARCHAR,
             timestamp_utc TIMESTAMP,
@@ -49,9 +61,16 @@ def create_serving_fixture(path: str) -> None:
     con.execute(
         """
         CREATE TABLE fact_port_calls (
+            port_call_key BIGINT,
             mmsi VARCHAR,
             port_key BIGINT,
-            arrival_timestamp TIMESTAMP
+            arrival_timestamp TIMESTAMP,
+            departure_timestamp TIMESTAMP,
+            duration_minutes DOUBLE,
+            positions_inside_port BIGINT,
+            confidence_level VARCHAR,
+            is_open BOOLEAN,
+            destination_match_status VARCHAR
         )
         """
     )
@@ -88,6 +107,15 @@ def create_serving_fixture(path: str) -> None:
         [(20240101, date(2024, 1, 1)), (20240102, date(2024, 1, 2))],
     )
     con.execute("INSERT INTO dim_maritime_area VALUES (1, 'Area One')")
+    con.executemany(
+        "INSERT INTO dim_port VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (10, "SGTST", "Singapore Test", "SG", 1.29, 103.85),
+            (20, "MYPKG", "Port Klang Test", "MY", 3.0, 101.4),
+            (30, "IDBLW", "Belawan Test", "ID", 3.78, 98.69),
+            (40, "USNYC", "New York Test", "US", 40.7, -74.0),
+        ],
+    )
     con.executemany(
         "INSERT INTO fact_position_reports VALUES "
         "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -147,10 +175,45 @@ def create_serving_fixture(path: str) -> None:
         ],
     )
     con.executemany(
-        "INSERT INTO fact_port_calls VALUES (?, ?, ?)",
+        "INSERT INTO fact_port_calls VALUES "
+        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
-            ("111111111", 10, "2024-01-01 12:00:00"),
-            ("222222222", 20, "2024-01-02 01:00:00"),
+            (
+                1,
+                "111111111",
+                10,
+                "2024-01-01 12:00:00",
+                "2024-01-01 14:00:00",
+                120.0,
+                3,
+                "HIGH",
+                False,
+                "MATCHED",
+            ),
+            (
+                2,
+                "222222222",
+                20,
+                "2024-01-02 01:00:00",
+                "2024-01-02 01:30:00",
+                30.0,
+                2,
+                "MEDIUM",
+                False,
+                "UNMATCHED",
+            ),
+            (
+                3,
+                "111111111",
+                10,
+                "2024-01-02 12:00:00",
+                None,
+                None,
+                1,
+                "LOW",
+                True,
+                "MISSING",
+            ),
         ],
     )
     con.executemany(
