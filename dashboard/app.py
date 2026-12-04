@@ -18,7 +18,7 @@ from dashboard.data import (  # noqa: E402
     load_freshness,
 )
 from dashboard.theme import format_timestamp  # noqa: E402
-from dashboard.views import movement, overview, ports  # noqa: E402
+from dashboard.views import movement, overview, ports, voyages  # noqa: E402
 
 PAGES = [
     "Overview",
@@ -29,7 +29,6 @@ PAGES = [
 ]
 
 PLANNED_PHASE = {
-    "Voyages and fleet": "Phase 4",
     "Daily trends and coverage": "Phase 5",
 }
 
@@ -46,6 +45,8 @@ def _reset_filters() -> None:
         "ports_port",
         "ports_confidence",
         "ports_directory_search",
+        "voyages_vessel",
+        "voyages_destination",
     ):
         st.session_state.pop(key, None)
 
@@ -147,6 +148,10 @@ def main() -> None:
 
     if page == "Ports and calls":
         ports.render(start_date, end_date, st.session_state["vessel_search"])
+        return
+
+    if page == "Voyages and fleet":
+        voyages.render(start_date, end_date, st.session_state["vessel_search"])
         return
 
     st.subheader(page)

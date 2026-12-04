@@ -11,7 +11,22 @@ def create_serving_fixture(path: str) -> None:
     """Create a small serving copy with two days and three vessels."""
     con = duckdb.connect(path)
     con.execute(
-        "CREATE TABLE dim_vessel (mmsi VARCHAR PRIMARY KEY, vessel_name VARCHAR)"
+        """
+        CREATE TABLE dim_vessel (
+            mmsi VARCHAR PRIMARY KEY,
+            imo INTEGER,
+            vessel_name VARCHAR,
+            call_sign VARCHAR,
+            vessel_type_code INTEGER,
+            length_meters FLOAT,
+            width_meters FLOAT,
+            updated_at TIMESTAMP,
+            destination VARCHAR,
+            eta_resolved_at TIMESTAMP,
+            draught_meters FLOAT,
+            voyage_updated_at TIMESTAMP
+        )
+        """
     )
     con.execute(
         "CREATE TABLE dim_date (date_key INTEGER PRIMARY KEY, date DATE NOT NULL)"
@@ -56,7 +71,42 @@ def create_serving_fixture(path: str) -> None:
         """
     )
     con.execute(
-        "CREATE TABLE fact_voyage_updates (mmsi VARCHAR, reported_at TIMESTAMP)"
+        """
+        CREATE TABLE dim_aid_to_navigation (
+            mmsi VARCHAR PRIMARY KEY,
+            name VARCHAR,
+            name_extension VARCHAR,
+            aton_type_code INTEGER,
+            type_code INTEGER,
+            epfd_fix_type INTEGER,
+            latitude DOUBLE,
+            longitude DOUBLE,
+            position_accuracy BOOLEAN,
+            length_meters FLOAT,
+            width_meters FLOAT,
+            off_position BOOLEAN,
+            virtual_aton BOOLEAN,
+            updated_at TIMESTAMP
+        )
+        """
+    )
+    con.execute(
+        """
+        CREATE TABLE fact_voyage_updates (
+            voyage_id BIGINT,
+            mmsi VARCHAR,
+            reported_at TIMESTAMP,
+            destination VARCHAR,
+            eta_month INTEGER,
+            eta_day INTEGER,
+            eta_hour INTEGER,
+            eta_minute INTEGER,
+            eta_resolved_at TIMESTAMP,
+            draught_meters FLOAT,
+            imo INTEGER,
+            received_at TIMESTAMP
+        )
+        """
     )
     con.execute(
         """
@@ -95,11 +145,51 @@ def create_serving_fixture(path: str) -> None:
     )
 
     con.executemany(
-        "INSERT INTO dim_vessel VALUES (?, ?)",
+        "INSERT INTO dim_vessel VALUES "
+        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
-            ("111111111", "ALPHA"),
-            ("222222222", "BETA"),
-            ("333333333", "GAMMA"),
+            (
+                "111111111",
+                9000001,
+                "ALPHA",
+                "ALPHA1",
+                70,
+                180.0,
+                28.0,
+                "2024-01-01 00:00:00",
+                "SINGAPORE",
+                "2024-01-03 06:00:00",
+                10.0,
+                "2024-01-02 10:00:00",
+            ),
+            (
+                "222222222",
+                9000002,
+                "BETA",
+                "BETA2",
+                80,
+                250.0,
+                44.0,
+                "2024-01-01 00:00:00",
+                "BATAM",
+                "2024-01-04 10:00:00",
+                5.0,
+                "2024-01-02 02:00:00",
+            ),
+            (
+                "333333333",
+                None,
+                "GAMMA",
+                None,
+                None,
+                None,
+                None,
+                "2024-01-01 00:00:00",
+                None,
+                None,
+                None,
+                None,
+            ),
         ],
     )
     con.executemany(
@@ -168,10 +258,133 @@ def create_serving_fixture(path: str) -> None:
         ],
     )
     con.executemany(
-        "INSERT INTO fact_voyage_updates VALUES (?, ?)",
+        "INSERT INTO fact_voyage_updates VALUES "
+        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
-            ("111111111", "2024-01-01 09:00:00"),
-            ("222222222", "2024-01-02 00:00:00"),
+            (
+                1,
+                "111111111",
+                "2024-01-01 08:00:00",
+                "SINGAPORE",
+                None,
+                None,
+                None,
+                None,
+                "2024-01-02 06:00:00",
+                8.5,
+                9000001,
+                "2024-01-01 08:00:00",
+            ),
+            (
+                2,
+                "111111111",
+                "2024-01-01 12:00:00",
+                "PORT KLANG",
+                None,
+                None,
+                None,
+                None,
+                "2024-01-02 18:00:00",
+                9.0,
+                9000001,
+                "2024-01-01 12:00:00",
+            ),
+            (
+                3,
+                "111111111",
+                "2024-01-02 09:00:00",
+                "SINGAPORE",
+                None,
+                None,
+                None,
+                None,
+                "2024-01-03 06:00:00",
+                9.5,
+                9000001,
+                "2024-01-02 09:00:00",
+            ),
+            (
+                4,
+                "111111111",
+                "2024-01-02 10:00:00",
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                10.0,
+                9000001,
+                "2024-01-02 10:00:00",
+            ),
+            (
+                5,
+                "222222222",
+                "2024-01-02 02:00:00",
+                "BATAM",
+                None,
+                None,
+                None,
+                None,
+                "2024-01-04 10:00:00",
+                5.0,
+                9000002,
+                "2024-01-02 02:00:00",
+            ),
+        ],
+    )
+    con.executemany(
+        "INSERT INTO dim_aid_to_navigation VALUES "
+        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                "991234567",
+                "Test Buoy A",
+                None,
+                1,
+                1,
+                1,
+                1.30,
+                103.80,
+                True,
+                None,
+                None,
+                False,
+                False,
+                "2024-01-01 00:00:00",
+            ),
+            (
+                "991234568",
+                "Test Buoy B",
+                None,
+                2,
+                2,
+                1,
+                1.40,
+                103.90,
+                True,
+                None,
+                None,
+                False,
+                False,
+                "2024-01-01 00:00:00",
+            ),
+            (
+                "991234569",
+                "Test Buoy C",
+                None,
+                1,
+                1,
+                1,
+                1.50,
+                104.00,
+                True,
+                None,
+                None,
+                False,
+                False,
+                "2024-01-01 00:00:00",
+            ),
         ],
     )
     con.executemany(

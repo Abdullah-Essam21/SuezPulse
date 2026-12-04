@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from datetime import date
 
+import duckdb
+
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
@@ -47,6 +49,8 @@ class DashboardAppTest(unittest.TestCase):
         data.load_port_filter_options.clear()
         data.load_port_calls.clear()
         data.load_port_directory.clear()
+        data.load_voyages.clear()
+        data.load_aton.clear()
 
     def _run_app(self) -> AppTest:
         app = AppTest.from_file(APP_PATH, default_timeout=30)
@@ -266,6 +270,150 @@ class DashboardAppTest(unittest.TestCase):
         self.assertEqual(len(app.exception), 0)
         self.assertEqual(len(app.dataframe), 2)
         self.assertIn("No ports match the search.", [info.value for info in app.info])
+
+    def _open_voyages(self) -> AppTest:
+        app = self._run_app()
+        app.radio[0].set_value("Voyages and fleet").run()
+        self.assertEqual(len(app.exception), 0)
+        return app
+
+    def test_voyages_page_renders_kpis_and_sections(self) -> None:
+        app = self._open_voyages()
+        self.assertEqual(app.selectbox[0].value, "111111111")
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Voyage updates"], "4")
+        self.assertEqual(metrics["Unique vessels with updates"], "1")
+        self.assertEqual(metrics["Updates with a destination"], "3")
+        self.assertEqual(metrics["Updates with a resolved ETA"], "3")
+        self.assertEqual(metrics["Updates with a draught"], "4")
+        self.assertEqual(metrics["Vessels with a dimension row"], "3")
+
+        labels = [subheader.value for subheader in app.subheader]
+        for label in (
+            "Top destinations",
+            "Resolved ETA",
+            "Draught distribution",
+            "Voyage timeline",
+            "Vessel count by type",
+            "Vessel length distribution",
+            "Voyage updates",
+            "Vessel directory",
+            "Aids to navigation",
+        ):
+            self.assertIn(label, labels)
+
+        self.assertEqual(len(app.dataframe), 3)
+        self.assertNotIn("No AtoN data in this run.", [info.value for info in app.info])
+
+    def test_voyages_destination_filter(self) -> None:
+        app = self._open_voyages()
+        next(
+            field
+            for field in app.text_input
+            if field.label == "Destination contains"
+        ).set_value("SINGAPORE").run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Voyage updates"], "2")
+        self.assertEqual(metrics["Updates with a destination"], "2")
+        self.assertEqual(metrics["Updates with a resolved ETA"], "2")
+        self.assertEqual(metrics["Updates with a draught"], "2")
+        self.assertEqual(metrics["Vessels with a dimension row"], "3")
+
+        self.assertEqual(len(app.dataframe), 3)
+        self.assertEqual(len(app.dataframe[0].value), 2)
+        self.assertEqual(len(app.dataframe[1].value), 2)
+        self.assertEqual(len(app.dataframe[2].value), 3)
+
+    def test_voyages_no_destination_match_keeps_fleet_and_directory(self) -> None:
+        app = self._open_voyages()
+        next(
+            field
+            for field in app.text_input
+            if field.label == "Destination contains"
+        ).set_value("ZZZ").run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Voyage updates"], "0")
+        self.assertEqual(metrics["Updates with a destination"], "0")
+        self.assertEqual(metrics["Updates with a resolved ETA"], "0")
+        self.assertEqual(metrics["Updates with a draught"], "0")
+        self.assertEqual(metrics["Vessels with a dimension row"], "3")
+
+        infos = [info.value for info in app.info]
+        self.assertEqual(
+            infos.count("No voyage updates in the selected period."),
+            5,
+        )
+        self.assertEqual(len(app.dataframe), 1)
+        self.assertEqual(len(app.dataframe[0].value), 3)
+
+    def test_voyages_vessel_selection_changes_voyage_data(self) -> None:
+        app = self._open_voyages()
+        app.selectbox[0].set_value("222222222").run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Voyage updates"], "1")
+        self.assertEqual(metrics["Updates with a destination"], "1")
+        self.assertEqual(metrics["Updates with a resolved ETA"], "1")
+        self.assertEqual(metrics["Updates with a draught"], "1")
+        self.assertEqual(metrics["Vessels with a dimension row"], "3")
+
+        self.assertEqual(len(app.dataframe[0].value), 1)
+        self.assertEqual(len(app.dataframe[1].value), 1)
+        self.assertEqual(len(app.dataframe[2].value), 3)
+
+    def test_voyages_date_filter_changes_kpis(self) -> None:
+        app = self._open_voyages()
+        app.date_input[0].set_value(date(2024, 1, 1))
+        app.date_input[1].set_value(date(2024, 1, 1)).run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Voyage updates"], "2")
+        self.assertEqual(metrics["Updates with a destination"], "2")
+        self.assertEqual(metrics["Updates with a resolved ETA"], "2")
+        self.assertEqual(metrics["Updates with a draught"], "2")
+        self.assertEqual(metrics["Vessels with a dimension row"], "3")
+
+        app.date_input[0].set_value(date(2024, 1, 2))
+        app.date_input[1].set_value(date(2024, 1, 2)).run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Voyage updates"], "2")
+        self.assertEqual(metrics["Updates with a destination"], "1")
+        self.assertEqual(metrics["Updates with a resolved ETA"], "1")
+        self.assertEqual(metrics["Updates with a draught"], "2")
+
+    def test_voyages_no_vessel_search_match_shows_empty_state(self) -> None:
+        app = self._open_voyages()
+        next(
+            field for field in app.text_input if field.label == "Vessel search"
+        ).set_value("ZZZ").run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(
+            [info.value for info in app.info],
+            ["No vessels match the current search."],
+        )
+        self.assertEqual(len(app.selectbox), 0)
+
+    def test_voyages_aton_empty_state(self) -> None:
+        con = duckdb.connect(self.db_path)
+        con.execute("DELETE FROM dim_aid_to_navigation")
+        con.close()
+        self._clear_caches()
+
+        app = self._open_voyages()
+        self.assertIn(
+            "No AtoN data in this run.", [info.value for info in app.info]
+        )
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Voyage updates"], "4")
 
 
 if __name__ == "__main__":
