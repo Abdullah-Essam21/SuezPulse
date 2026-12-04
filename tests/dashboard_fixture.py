@@ -8,7 +8,7 @@ import duckdb
 
 
 def create_serving_fixture(path: str) -> None:
-    """Create a small serving copy with two days and two vessels."""
+    """Create a small serving copy with two days and three vessels."""
     con = duckdb.connect(path)
     con.execute(
         "CREATE TABLE dim_vessel (mmsi VARCHAR PRIMARY KEY, vessel_name VARCHAR)"
@@ -32,8 +32,13 @@ def create_serving_fixture(path: str) -> None:
             latitude DOUBLE,
             longitude DOUBLE,
             speed_over_ground FLOAT,
+            course_over_ground FLOAT,
             transponder_class VARCHAR,
             distance_from_previous_nm DOUBLE,
+            calculated_speed_knots DOUBLE,
+            speed_difference_knots DOUBLE,
+            is_signal_gap BOOLEAN,
+            is_invalid_movement BOOLEAN,
             maritime_area_key BIGINT
         )
         """
@@ -58,10 +63,25 @@ def create_serving_fixture(path: str) -> None:
         )
         """
     )
+    con.execute(
+        """
+        CREATE TABLE fact_vessel_activity (
+            mmsi VARCHAR,
+            activity_start_timestamp TIMESTAMP,
+            activity_end_timestamp TIMESTAMP,
+            activity_state VARCHAR,
+            duration_minutes DOUBLE
+        )
+        """
+    )
 
     con.executemany(
         "INSERT INTO dim_vessel VALUES (?, ?)",
-        [("111111111", "ALPHA"), ("222222222", "BETA")],
+        [
+            ("111111111", "ALPHA"),
+            ("222222222", "BETA"),
+            ("333333333", "GAMMA"),
+        ],
     )
     con.executemany(
         "INSERT INTO dim_date VALUES (?, ?)",
@@ -69,7 +89,8 @@ def create_serving_fixture(path: str) -> None:
     )
     con.execute("INSERT INTO dim_maritime_area VALUES (1, 'Area One')")
     con.executemany(
-        "INSERT INTO fact_position_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO fact_position_reports VALUES "
+        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             (
                 "111111111",
@@ -77,8 +98,13 @@ def create_serving_fixture(path: str) -> None:
                 1.0,
                 103.0,
                 5.0,
+                90.0,
                 "A",
                 1.0,
+                None,
+                None,
+                False,
+                False,
                 1,
             ),
             (
@@ -87,8 +113,13 @@ def create_serving_fixture(path: str) -> None:
                 1.1,
                 103.1,
                 6.0,
+                95.0,
                 "A",
                 2.0,
+                7.0,
+                1.0,
+                False,
+                False,
                 1,
             ),
             (
@@ -97,8 +128,13 @@ def create_serving_fixture(path: str) -> None:
                 2.0,
                 104.0,
                 7.0,
+                180.0,
                 "B",
                 3.0,
+                6.0,
+                -1.0,
+                True,
+                True,
                 1,
             ),
         ],
@@ -120,5 +156,31 @@ def create_serving_fixture(path: str) -> None:
     con.executemany(
         "INSERT INTO fact_daily_vessel_activity VALUES (?, ?)",
         [(20240101, "111111111"), (20240102, "222222222")],
+    )
+    con.executemany(
+        "INSERT INTO fact_vessel_activity VALUES (?, ?, ?, ?, ?)",
+        [
+            (
+                "111111111",
+                "2024-01-01 10:00:00",
+                "2024-01-01 10:30:00",
+                "MOVING",
+                30.0,
+            ),
+            (
+                "111111111",
+                "2024-01-01 10:30:00",
+                "2024-01-01 11:00:00",
+                "STATIONARY",
+                30.0,
+            ),
+            (
+                "222222222",
+                "2024-01-02 00:00:00",
+                "2024-01-02 00:00:00",
+                "MOVING",
+                0.0,
+            ),
+        ],
     )
     con.close()

@@ -18,7 +18,7 @@ from dashboard.data import (  # noqa: E402
     load_freshness,
 )
 from dashboard.theme import format_timestamp  # noqa: E402
-from dashboard.views import overview  # noqa: E402
+from dashboard.views import movement, overview  # noqa: E402
 
 PAGES = [
     "Overview",
@@ -29,7 +29,6 @@ PAGES = [
 ]
 
 PLANNED_PHASE = {
-    "Vessel movement": "Phase 2",
     "Ports and calls": "Phase 3",
     "Voyages and fleet": "Phase 4",
     "Daily trends and coverage": "Phase 5",
@@ -41,6 +40,8 @@ def _reset_filters() -> None:
     if default:
         st.session_state["start_date"], st.session_state["end_date"] = default
     st.session_state["vessel_search"] = ""
+    for key in ("movement_vessel", "movement_class"):
+        st.session_state.pop(key, None)
 
 
 def _sidebar() -> tuple[str, date, date, QueryError | None]:
@@ -132,6 +133,10 @@ def main() -> None:
 
     if page == "Overview":
         overview.render(start_date, end_date, st.session_state["vessel_search"])
+        return
+
+    if page == "Vessel movement":
+        movement.render(start_date, end_date, st.session_state["vessel_search"])
         return
 
     st.subheader(page)

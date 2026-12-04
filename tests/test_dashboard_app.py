@@ -42,6 +42,8 @@ class DashboardAppTest(unittest.TestCase):
         data.load_date_bounds.clear()
         data.load_freshness.clear()
         data.load_overview.clear()
+        data.load_vessel_options.clear()
+        data.load_movement.clear()
 
     def _run_app(self) -> AppTest:
         app = AppTest.from_file(APP_PATH, default_timeout=30)
@@ -81,6 +83,88 @@ class DashboardAppTest(unittest.TestCase):
             ],
         )
         self.assertEqual([button.label for button in app.button], ["Refresh data"])
+
+    def _open_movement(self) -> AppTest:
+        app = self._run_app()
+        app.radio[0].set_value("Vessel movement").run()
+        self.assertEqual(len(app.exception), 0)
+        return app
+
+    def test_movement_page_renders_selected_vessel(self) -> None:
+        app = self._open_movement()
+        self.assertEqual(app.selectbox[0].value, "111111111")
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Positions"], "2")
+        self.assertEqual(metrics["Observed distance"], "3.0 nm")
+        self.assertEqual(metrics["Average reported speed"], "5.5 kn")
+        self.assertEqual(metrics["Maximum reported speed"], "6.0 kn")
+        self.assertEqual(metrics["Signal gaps"], "0")
+        self.assertEqual(metrics["Invalid movements"], "0")
+
+        labels = [subheader.value for subheader in app.subheader]
+        for label in (
+            "Track",
+            "Speed over time",
+            "Activity timeline",
+            "Fleet speed distribution",
+            "Calculated versus reported speed",
+            "Fleet activity time by state",
+            "Selected vessel positions",
+            "Movement quality",
+        ):
+            self.assertIn(label, labels)
+
+    def test_movement_single_position_vessel_is_not_empty(self) -> None:
+        app = self._open_movement()
+        app.selectbox[0].set_value("222222222").run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Positions"], "1")
+        self.assertEqual(metrics["Signal gaps"], "1")
+        self.assertEqual(metrics["Invalid movements"], "1")
+
+        infos = [info.value for info in app.info]
+        self.assertNotIn(
+            "No position data for the selected vessel in the selected period.",
+            infos,
+        )
+
+    def test_movement_vessel_without_positions_shows_empty_states(self) -> None:
+        app = self._open_movement()
+        app.selectbox[0].set_value("333333333").run()
+        self.assertEqual(len(app.exception), 0)
+
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Positions"], "0")
+        self.assertEqual(metrics["Average reported speed"], "No data")
+
+        infos = [info.value for info in app.info]
+        self.assertIn(
+            "No position data for the selected vessel in the selected period.",
+            infos,
+        )
+        self.assertIn(
+            "No reported speed data for the selected vessel in the "
+            "selected period.",
+            infos,
+        )
+        self.assertIn(
+            "No activity segments for the selected vessel in the selected "
+            "period.",
+            infos,
+        )
+
+    def test_movement_no_search_match_shows_empty_state(self) -> None:
+        app = self._open_movement()
+        app.text_input[0].set_value("ZZZ").run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(
+            [info.value for info in app.info],
+            ["No vessels match the current search."],
+        )
+        self.assertEqual(len(app.selectbox), 0)
 
 
 if __name__ == "__main__":

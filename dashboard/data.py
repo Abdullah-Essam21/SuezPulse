@@ -47,6 +47,19 @@ class OverviewData:
     port_calls_per_day: pd.DataFrame
 
 
+@dataclass
+class MovementData:
+    """Everything the Vessel movement page needs for one filter combination."""
+
+    kpis: dict[str, Any]
+    quality: dict[str, Any]
+    positions: pd.DataFrame
+    activity_segments: pd.DataFrame
+    fleet_speeds: pd.DataFrame
+    fleet_speed_pairs: pd.DataFrame
+    fleet_activity: pd.DataFrame
+
+
 def db_path() -> Path:
     """Return the serving database path from the environment."""
     configured = os.getenv("DASHBOARD_DB_PATH")
@@ -165,6 +178,73 @@ def _daily_where(
     if vessel_clause:
         clauses.append(vessel_clause)
         params.extend(vessel_params)
+    return " AND ".join(clauses), params
+
+
+def _transponder_clause(
+    column: str, transponder_class: str
+) -> tuple[str, list[Any]]:
+    if transponder_class == "All":
+        return "", []
+    if transponder_class == "Unknown":
+        return f"{column} IS NULL", []
+    return f"{column} = ?", [transponder_class]
+
+
+def _fleet_position_where(
+    start_date: date,
+    end_date: date,
+    vessel_search: str,
+    transponder_class: str,
+) -> tuple[str, list[Any]]:
+    clauses = [
+        "p.timestamp_utc >= ?",
+        "p.timestamp_utc < ? + INTERVAL '1 day'",
+    ]
+    params: list[Any] = [start_date, end_date]
+    vessel_clause, vessel_params = _vessel_search_clause("p.mmsi", vessel_search)
+    if vessel_clause:
+        clauses.append(vessel_clause)
+        params.extend(vessel_params)
+    class_clause, class_params = _transponder_clause(
+        "p.transponder_class", transponder_class
+    )
+    if class_clause:
+        clauses.append(class_clause)
+        params.extend(class_params)
+    return " AND ".join(clauses), params
+
+
+def _fleet_activity_where(
+    start_date: date,
+    end_date: date,
+    vessel_search: str,
+    transponder_class: str,
+) -> tuple[str, list[Any]]:
+    clauses = [
+        "f.activity_start_timestamp < ? + INTERVAL '1 day'",
+        "f.activity_end_timestamp >= ?",
+    ]
+    params: list[Any] = [end_date, start_date]
+    vessel_clause, vessel_params = _vessel_search_clause("f.mmsi", vessel_search)
+    if vessel_clause:
+        clauses.append(vessel_clause)
+        params.extend(vessel_params)
+    if transponder_class != "All":
+        if transponder_class == "Unknown":
+            class_sql = "p2.transponder_class IS NULL"
+        else:
+            class_sql = "p2.transponder_class = ?"
+        clauses.append(
+            "f.mmsi IN ("
+            "SELECT DISTINCT p2.mmsi FROM fact_position_reports p2 "
+            "WHERE p2.timestamp_utc >= ? "
+            "AND p2.timestamp_utc < ? + INTERVAL '1 day' "
+            f"AND {class_sql})"
+        )
+        params.extend([start_date, end_date])
+        if transponder_class != "Unknown":
+            params.append(transponder_class)
     return " AND ".join(clauses), params
 
 
@@ -346,4 +426,196 @@ def load_overview(
         area_counts=results["area_counts"],
         latest_positions=results["latest_positions"],
         port_calls_per_day=results["port_calls_per_day"],
+    )
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def load_vessel_options(vessel_search: str) -> list[dict[str, str]] | QueryError:
+    """Return vessel choices, narrowed by the global vessel search."""
+    sql = """
+        SELECT mmsi,
+               coalesce(nullif(trim(v.vessel_name), ''), v.mmsi) AS vessel_name
+        FROM dim_vessel v
+    """
+    params: list[Any] = []
+    term = vessel_search.strip()
+    if term:
+        sql += " WHERE v.vessel_name ILIKE ? OR v.mmsi ILIKE ?"
+        pattern = f"%{term}%"
+        params = [pattern, pattern]
+    sql += (
+        " ORDER BY (v.vessel_name IS NULL OR trim(v.vessel_name) = ''),"
+        " vessel_name, mmsi"
+    )
+
+    result = query_df(sql, params)
+    if isinstance(result, QueryError):
+        return result
+    return [
+        {
+            "mmsi": str(row.mmsi),
+            "label": f"{row.vessel_name} ({row.mmsi})",
+        }
+        for row in result.itertuples(index=False)
+    ]
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def load_movement(
+    start_date: date,
+    end_date: date,
+    vessel_search: str,
+    mmsi: str,
+    transponder_class: str,
+) -> MovementData | QueryError:
+    """Load the Vessel movement page data for one filter combination."""
+    vessel_params: list[Any] = [start_date, end_date, mmsi]
+    fleet_where, fleet_params = _fleet_position_where(
+        start_date, end_date, vessel_search, transponder_class
+    )
+    activity_where, activity_params = _fleet_activity_where(
+        start_date, end_date, vessel_search, transponder_class
+    )
+
+    queries: dict[str, tuple[str, list[Any]]] = {
+        "summary": (
+            """
+            WITH positions AS (
+                SELECT * FROM fact_position_reports p
+                WHERE p.timestamp_utc >= ?
+                  AND p.timestamp_utc < ? + INTERVAL '1 day'
+                  AND p.mmsi = ?
+            )
+            SELECT
+                count(*) AS positions,
+                coalesce(sum(distance_from_previous_nm), 0)
+                    AS observed_distance_nm,
+                avg(speed_over_ground) AS average_speed_knots,
+                max(speed_over_ground) AS maximum_speed_knots,
+                count(*) FILTER (WHERE is_signal_gap) AS signal_gaps,
+                count(*) FILTER (WHERE is_invalid_movement)
+                    AS invalid_movements,
+                median(speed_difference_knots)
+                    AS median_speed_difference_knots,
+                quantile_cont(abs(speed_difference_knots), 0.95)
+                    AS p95_absolute_speed_difference_knots,
+                count(*) FILTER (
+                    WHERE abs(speed_difference_knots) > 5
+                ) AS speed_difference_over_5_knots
+            FROM positions
+            """,
+            vessel_params,
+        ),
+        "positions": (
+            """
+            SELECT * FROM (
+                SELECT
+                    p.timestamp_utc,
+                    p.latitude,
+                    p.longitude,
+                    p.speed_over_ground,
+                    p.course_over_ground,
+                    p.distance_from_previous_nm,
+                    p.is_signal_gap,
+                    p.is_invalid_movement
+                FROM fact_position_reports p
+                WHERE p.timestamp_utc >= ?
+                  AND p.timestamp_utc < ? + INTERVAL '1 day'
+                  AND p.mmsi = ?
+                ORDER BY p.timestamp_utc DESC
+                LIMIT 5000
+            ) recent
+            ORDER BY timestamp_utc
+            """,
+            vessel_params,
+        ),
+        "activity_segments": (
+            """
+            SELECT
+                f.activity_start_timestamp,
+                f.activity_end_timestamp,
+                f.activity_state,
+                f.duration_minutes
+            FROM fact_vessel_activity f
+            WHERE f.mmsi = ?
+              AND f.activity_start_timestamp < ? + INTERVAL '1 day'
+              AND coalesce(
+                    f.activity_end_timestamp, f.activity_start_timestamp
+                  ) >= ?
+            ORDER BY f.activity_start_timestamp
+            """,
+            [mmsi, end_date, start_date],
+        ),
+        "fleet_speeds": (
+            f"""
+            SELECT p.speed_over_ground
+            FROM fact_position_reports p
+            WHERE {fleet_where}
+              AND p.speed_over_ground IS NOT NULL
+            """,
+            fleet_params,
+        ),
+        "fleet_speed_pairs": (
+            f"""
+            SELECT
+                p.speed_over_ground,
+                p.calculated_speed_knots,
+                p.speed_difference_knots
+            FROM fact_position_reports p
+            WHERE {fleet_where}
+              AND p.speed_over_ground IS NOT NULL
+              AND p.calculated_speed_knots IS NOT NULL
+            """,
+            fleet_params,
+        ),
+        "fleet_activity": (
+            f"""
+            SELECT
+                f.activity_state,
+                sum(f.duration_minutes) AS duration_minutes
+            FROM fact_vessel_activity f
+            WHERE {activity_where}
+            GROUP BY 1
+            ORDER BY 2 DESC
+            """,
+            activity_params,
+        ),
+    }
+
+    results: dict[str, pd.DataFrame] = {}
+    for name, (sql, params) in queries.items():
+        result = query_df(sql, params)
+        if isinstance(result, QueryError):
+            return result
+        results[name] = result
+
+    row = results["summary"].iloc[0]
+    kpis = {
+        "positions": row["positions"],
+        "observed_distance_nm": row["observed_distance_nm"],
+        "average_speed_knots": row["average_speed_knots"],
+        "maximum_speed_knots": row["maximum_speed_knots"],
+        "signal_gaps": row["signal_gaps"],
+        "invalid_movements": row["invalid_movements"],
+    }
+    quality = {
+        "positions": row["positions"],
+        "median_speed_difference_knots": row["median_speed_difference_knots"],
+        "p95_absolute_speed_difference_knots": row[
+            "p95_absolute_speed_difference_knots"
+        ],
+        "speed_difference_over_5_knots": row[
+            "speed_difference_over_5_knots"
+        ],
+        "signal_gaps": row["signal_gaps"],
+        "invalid_movements": row["invalid_movements"],
+    }
+    return MovementData(
+        kpis=kpis,
+        quality=quality,
+        positions=results["positions"],
+        activity_segments=results["activity_segments"],
+        fleet_speeds=results["fleet_speeds"],
+        fleet_speed_pairs=results["fleet_speed_pairs"],
+        fleet_activity=results["fleet_activity"],
     )

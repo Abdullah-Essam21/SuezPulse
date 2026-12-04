@@ -24,6 +24,25 @@ CATEGORY_COLORS = [
     "#5B7DB1",
 ]
 
+STATE_ORDER = [
+    "MOVING",
+    "SLOW_MOVEMENT",
+    "STATIONARY",
+    "HIGH_SPEED",
+    "UNKNOWN",
+    "SIGNAL_GAP",
+]
+
+# Five distinct colors. UNKNOWN and SIGNAL_GAP share the neutral blue.
+STATE_COLORS = {
+    "MOVING": ACCENT,
+    "STATIONARY": SECONDARY,
+    "SLOW_MOVEMENT": "#C28E0E",
+    "HIGH_SPEED": "#B5543B",
+    "UNKNOWN": "#5B7DB1",
+    "SIGNAL_GAP": "#5B7DB1",
+}
+
 
 def _is_missing(value: Any) -> bool:
     if value is None:
@@ -56,6 +75,38 @@ def format_timestamp(value: Any) -> str:
     if isinstance(value, datetime):
         return value.strftime("%Y-%m-%d %H:%M UTC")
     return str(value)
+
+
+def zoom_for_points(latitudes: pd.Series, longitudes: pd.Series) -> int:
+    """Pick a map zoom level from the coordinate span."""
+    lat_span = float(latitudes.max() - latitudes.min())
+    lon_span = float(longitudes.max() - longitudes.min())
+    span = max(lat_span, lon_span)
+    if span < 0.02:
+        return 11
+    if span < 0.1:
+        return 10
+    if span < 0.3:
+        return 9
+    if span < 1:
+        return 8
+    if span < 3:
+        return 6
+    if span < 10:
+        return 4
+    if span < 30:
+        return 2
+    return 1
+
+
+def state_color_scale(states: list[str]) -> alt.Scale:
+    """Build a color scale for activity states, capped at five colors."""
+    present = [state for state in STATE_ORDER if state in states]
+    present += [state for state in dict.fromkeys(states) if state not in present]
+    return alt.Scale(
+        domain=present,
+        range=[STATE_COLORS.get(state, SECONDARY) for state in present],
+    )
 
 
 def finalize_chart(chart: alt.Chart, height: int = 280) -> alt.Chart:

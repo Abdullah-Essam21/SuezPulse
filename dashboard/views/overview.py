@@ -18,6 +18,7 @@ from dashboard.theme import (
     format_count,
     format_decimal,
     format_timestamp,
+    zoom_for_points,
 )
 
 NO_POSITIONS = "No position data in the selected period."
@@ -218,7 +219,7 @@ def _render_latest_positions(frame: pd.DataFrame) -> None:
     view_state = pdk.ViewState(
         latitude=float(plot["latitude"].mean()),
         longitude=float(plot["longitude"].mean()),
-        zoom=_zoom_for(plot),
+        zoom=zoom_for_points(plot["latitude"], plot["longitude"]),
         pitch=0,
     )
     deck = pdk.Deck(
@@ -235,27 +236,6 @@ def _render_latest_positions(frame: pd.DataFrame) -> None:
         },
     )
     st.pydeck_chart(deck, height=420)
-
-
-def _zoom_for(frame: pd.DataFrame) -> int:
-    lat_span = float(frame["latitude"].max() - frame["latitude"].min())
-    lon_span = float(frame["longitude"].max() - frame["longitude"].min())
-    span = max(lat_span, lon_span)
-    if span < 0.02:
-        return 11
-    if span < 0.1:
-        return 10
-    if span < 0.3:
-        return 9
-    if span < 1:
-        return 8
-    if span < 3:
-        return 6
-    if span < 10:
-        return 4
-    if span < 30:
-        return 2
-    return 1
 
 
 def _render_port_calls_per_day(frame: pd.DataFrame) -> None:

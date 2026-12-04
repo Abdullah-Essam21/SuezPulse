@@ -45,6 +45,8 @@ class DashboardDataTest(unittest.TestCase):
         data.load_date_bounds.clear()
         data.load_freshness.clear()
         data.load_overview.clear()
+        data.load_vessel_options.clear()
+        data.load_movement.clear()
 
     def test_query_df_returns_frame(self) -> None:
         result = data.query_df("SELECT count(*) AS rows FROM fact_position_reports")
