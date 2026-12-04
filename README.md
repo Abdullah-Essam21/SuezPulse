@@ -60,6 +60,17 @@ Gold tables: `dim_vessel`, `dim_port`, `dim_maritime_area`, `dim_date`,
 `dim_aid_to_navigation`, `fact_position_reports`, `fact_voyage_updates`,
 `fact_vessel_activity`, `fact_port_calls`, `fact_daily_vessel_activity`.
 
+## Dashboard
+
+After the pipeline has written `data/maritime_serving.duckdb`, start the app:
+
+```bat
+streamlit run dashboard/app.py
+```
+
+Phase 1 covers the Overview page. The other pages are placeholders until their
+phases.
+
 ## Read the data
 
 Use the **serving copy**, never the warehouse while the daemon is running.
@@ -118,6 +129,7 @@ All settings live in `.env`. The ones you are likely to change:
 | `AIS_DB_PATH` | `data/maritime_prod.duckdb` | warehouse file |
 | `AIS_SERVING_MODE` | `both` (`.env.example`) | `duckdb`, `parquet`, `both` or `none` |
 | `AIS_TRANSFORM_INTERVAL_SECONDS` | `60` | Gold refresh / publish cadence |
+| `DASHBOARD_DB_PATH` | `data/maritime_serving.duckdb` | serving file read by the dashboard |
 | `AIS_BOUNDING_BOXES` | Malacca / Singapore Strait | area to subscribe to |
 | `AIS_STREAM_OPEN_TIMEOUT_SECONDS` | `60` | WebSocket handshake timeout |
 
