@@ -9,7 +9,7 @@ import pandas as pd
 import pydeck as pdk
 import streamlit as st
 
-from dashboard.data import QueryError, load_overview
+from dashboard.data import QueryError, load_fleet_composition, load_overview
 from dashboard.theme import (
     ACCENT,
     TEXT,
@@ -24,6 +24,8 @@ from dashboard.theme import (
 NO_POSITIONS = "No position data in the selected period."
 NO_DAILY = "No daily activity in the selected period."
 NO_CALLS = "No port calls in the selected period."
+NO_VESSEL_TYPES = "No vessel type data for the current search."
+NO_VESSEL_LENGTHS = "No vessel length data for the current search."
 
 
 def render(start_date: date, end_date: date, vessel_search: str) -> None:
@@ -31,6 +33,10 @@ def render(start_date: date, end_date: date, vessel_search: str) -> None:
     data = load_overview(start_date, end_date, vessel_search)
     if isinstance(data, QueryError):
         st.error(data.message)
+        return
+    composition = load_fleet_composition(vessel_search)
+    if isinstance(composition, QueryError):
+        st.error(composition.message)
         return
 
     _render_filter_caption(start_date, end_date, vessel_search)
@@ -47,6 +53,12 @@ def render(start_date: date, end_date: date, vessel_search: str) -> None:
         _render_transponder_counts(data.transponder_counts)
     with right:
         _render_area_counts(data.area_counts)
+
+    left, right = st.columns(2)
+    with left:
+        _render_vessel_types(composition.vessel_types)
+    with right:
+        _render_vessel_lengths(composition.vessel_lengths)
 
     _render_latest_positions(data.latest_positions)
     _render_port_calls_per_day(data.port_calls_per_day)
@@ -187,6 +199,63 @@ def _render_area_counts(frame: pd.DataFrame) -> None:
         text=alt.Text("observations:Q", format=",")
     )
     st.altair_chart(finalize_chart(bars + labels, height=320), width="stretch")
+
+
+def _render_vessel_types(frame: pd.DataFrame) -> None:
+    st.subheader("Vessel count by type")
+    if frame.empty:
+        empty_state(NO_VESSEL_TYPES)
+        return
+
+    max_vessels = float(frame["vessels"].max())
+    base = alt.Chart(frame).encode(
+        x=alt.X(
+            "type_label:N",
+            title=None,
+            sort="-y",
+            axis=alt.Axis(labelAngle=-20),
+        ),
+        y=alt.Y(
+            "vessels:Q",
+            title="Vessels",
+            scale=alt.Scale(domainMax=max_vessels * 1.18),
+        ),
+        tooltip=[
+            alt.Tooltip("type_label:N", title="Type"),
+            alt.Tooltip("vessels:Q", title="Vessels", format=","),
+        ],
+    )
+    bars = base.mark_bar(color=ACCENT)
+    labels = base.mark_text(dy=-6, color=TEXT).encode(
+        text=alt.Text("vessels:Q", format=",")
+    )
+    st.altair_chart(finalize_chart(bars + labels), width="stretch")
+    st.caption("Fleet view. Follows the vessel search only.")
+
+
+def _render_vessel_lengths(frame: pd.DataFrame) -> None:
+    st.subheader("Vessel length distribution")
+    if frame.empty:
+        empty_state(NO_VESSEL_LENGTHS)
+        return
+
+    chart = (
+        alt.Chart(frame)
+        .mark_bar(color=ACCENT)
+        .encode(
+            x=alt.X(
+                "length_meters:Q",
+                bin=alt.Bin(maxbins=20),
+                title="Length (m)",
+            ),
+            y=alt.Y("count():Q", title="Vessels"),
+            tooltip=[
+                alt.Tooltip("count():Q", title="Vessels", format=","),
+            ],
+        )
+    )
+    st.altair_chart(finalize_chart(chart), width="stretch")
+    st.caption("Fleet view. Follows the vessel search only.")
 
 
 def _render_latest_positions(frame: pd.DataFrame) -> None:

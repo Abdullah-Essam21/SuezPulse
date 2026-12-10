@@ -30,7 +30,6 @@ GOLD_TABLES = [
     "dim_port",
     "dim_maritime_area",
     "dim_date",
-    "dim_aid_to_navigation",
     "fact_position_reports",
     "fact_voyage_updates",
     "fact_vessel_activity",
@@ -98,25 +97,11 @@ class PortCallData:
 
 
 @dataclass
-class VoyageData:
-    """Everything the Voyages and fleet page needs for one filter combination."""
+class FleetCompositionData:
+    """Vessel type and length breakdown for the Overview page."""
 
-    kpis: dict[str, Any]
-    destinations: pd.DataFrame
-    eta_per_day: pd.DataFrame
-    draughts: pd.DataFrame
-    updates: pd.DataFrame
     vessel_types: pd.DataFrame
     vessel_lengths: pd.DataFrame
-    vessels: pd.DataFrame
-
-
-@dataclass
-class AtonData:
-    """AtoN locations and type counts, independent of the page filters."""
-
-    locations: pd.DataFrame
-    type_counts: pd.DataFrame
 
 
 @dataclass
@@ -384,30 +369,6 @@ def _dim_vessel_filter(vessel_search: str) -> tuple[str, list[Any]]:
     )
 
 
-def _voyage_where(
-    start_date: date,
-    end_date: date,
-    vessel_search: str,
-    mmsi: str,
-    destination_search: str,
-) -> tuple[str, list[Any]]:
-    clauses = [
-        "f.reported_at >= ?",
-        "f.reported_at < ? + INTERVAL '1 day'",
-        "f.mmsi = ?",
-    ]
-    params: list[Any] = [start_date, end_date, mmsi]
-    vessel_clause, vessel_params = _vessel_search_clause("f.mmsi", vessel_search)
-    if vessel_clause:
-        clauses.append(vessel_clause)
-        params.extend(vessel_params)
-    term = destination_search.strip()
-    if term:
-        clauses.append("f.destination ILIKE ?")
-        params.append(f"%{term}%")
-    return " AND ".join(clauses), params
-
-
 def vessel_type_label(code: Any) -> str:
     """Map an AIS vessel type code to a readable dashboard label."""
     if code is None or pd.isna(code):
@@ -632,6 +593,61 @@ def load_overview(
         area_counts=results["area_counts"],
         latest_positions=results["latest_positions"],
         port_calls_per_day=results["port_calls_per_day"],
+    )
+
+
+@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
+def load_fleet_composition(
+    vessel_search: str,
+) -> FleetCompositionData | QueryError:
+    """Load vessel type and length counts for the Overview fleet section."""
+    vessel_filter, vessel_params = _dim_vessel_filter(vessel_search)
+    length_filter = "WHERE v.length_meters IS NOT NULL"
+    if vessel_filter:
+        length_filter = f"{vessel_filter} AND v.length_meters IS NOT NULL"
+
+    queries: dict[str, tuple[str, list[Any]]] = {
+        "vessel_types": (
+            f"""
+            SELECT v.vessel_type_code, count(*) AS vessels
+            FROM dim_vessel v
+            {vessel_filter}
+            GROUP BY v.vessel_type_code
+            ORDER BY vessels DESC, v.vessel_type_code
+            """,
+            vessel_params,
+        ),
+        "vessel_lengths": (
+            f"""
+            SELECT v.length_meters
+            FROM dim_vessel v
+            {length_filter}
+            """,
+            vessel_params,
+        ),
+    }
+
+    results: dict[str, pd.DataFrame] = {}
+    for name, (sql, query_params) in queries.items():
+        result = query_df(sql, query_params)
+        if isinstance(result, QueryError):
+            return result
+        results[name] = result
+
+    vessel_types = results["vessel_types"].copy()
+    vessel_types["type_label"] = vessel_types["vessel_type_code"].apply(
+        vessel_type_label
+    )
+    vessel_types = (
+        vessel_types.groupby("type_label", as_index=False)["vessels"]
+        .sum()
+        .sort_values(["vessels", "type_label"], ascending=[False, True])
+        .reset_index(drop=True)
+    )
+
+    return FleetCompositionData(
+        vessel_types=vessel_types,
+        vessel_lengths=results["vessel_lengths"],
     )
 
 
@@ -1165,230 +1181,6 @@ def load_port_directory(search: str) -> pd.DataFrame | QueryError:
 
 
 @st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
-def load_voyages(
-    start_date: date,
-    end_date: date,
-    vessel_search: str,
-    mmsi: str,
-    destination_search: str,
-) -> VoyageData | QueryError:
-    """Load the Voyages and fleet page data for one filter combination."""
-    voyage_where, voyage_params = _voyage_where(
-        start_date,
-        end_date,
-        vessel_search,
-        mmsi,
-        destination_search,
-    )
-    vessel_filter, vessel_params = _dim_vessel_filter(vessel_search)
-    length_filter = "WHERE v.length_meters IS NOT NULL"
-    if vessel_filter:
-        length_filter = f"{vessel_filter} AND v.length_meters IS NOT NULL"
-
-    queries: dict[str, tuple[str, list[Any]]] = {
-        "kpis": (
-            f"""
-            WITH filtered AS (
-                SELECT * FROM fact_voyage_updates f
-                WHERE {voyage_where}
-            )
-            SELECT
-                count(*) AS voyage_updates,
-                count(DISTINCT mmsi) AS unique_vessels,
-                count(*) FILTER (
-                    WHERE destination IS NOT NULL
-                      AND trim(destination) <> ''
-                ) AS updates_with_destination,
-                count(*) FILTER (WHERE eta_resolved_at IS NOT NULL)
-                    AS updates_with_eta,
-                count(*) FILTER (WHERE draught_meters IS NOT NULL)
-                    AS updates_with_draught,
-                (SELECT count(*) FROM dim_vessel v {vessel_filter})
-                    AS vessels_with_dimension
-            FROM filtered
-            """,
-            voyage_params + vessel_params,
-        ),
-        "destinations": (
-            f"""
-            SELECT f.destination, count(*) AS updates
-            FROM fact_voyage_updates f
-            WHERE {voyage_where}
-              AND f.destination IS NOT NULL
-              AND trim(f.destination) <> ''
-            GROUP BY f.destination
-            ORDER BY updates DESC, f.destination
-            LIMIT 10
-            """,
-            voyage_params,
-        ),
-        "eta_per_day": (
-            f"""
-            WITH filtered AS (
-                SELECT * FROM fact_voyage_updates f
-                WHERE {voyage_where}
-            ),
-            latest AS (
-                SELECT max(reported_at) AS latest_reported_at
-                FROM filtered
-            )
-            SELECT
-                CAST(f.eta_resolved_at AS DATE) AS date,
-                count(*) AS resolved_etas
-            FROM filtered f
-            CROSS JOIN latest l
-            WHERE l.latest_reported_at IS NOT NULL
-              AND f.eta_resolved_at >= l.latest_reported_at
-              AND f.eta_resolved_at < l.latest_reported_at + INTERVAL '7 days'
-            GROUP BY 1
-            ORDER BY 1
-            """,
-            voyage_params,
-        ),
-        "draughts": (
-            f"""
-            SELECT f.draught_meters
-            FROM fact_voyage_updates f
-            WHERE {voyage_where}
-              AND f.draught_meters IS NOT NULL
-            """,
-            voyage_params,
-        ),
-        "updates": (
-            f"""
-            SELECT
-                f.mmsi,
-                coalesce(nullif(trim(v.vessel_name), ''), f.mmsi)
-                    AS vessel_name,
-                f.reported_at,
-                f.destination,
-                f.eta_resolved_at,
-                f.draught_meters
-            FROM fact_voyage_updates f
-            LEFT JOIN dim_vessel v ON v.mmsi = f.mmsi
-            WHERE {voyage_where}
-            ORDER BY f.reported_at DESC
-            LIMIT 5000
-            """,
-            voyage_params,
-        ),
-        "vessel_types": (
-            f"""
-            SELECT v.vessel_type_code, count(*) AS vessels
-            FROM dim_vessel v
-            {vessel_filter}
-            GROUP BY v.vessel_type_code
-            ORDER BY vessels DESC, v.vessel_type_code
-            """,
-            vessel_params,
-        ),
-        "vessel_lengths": (
-            f"""
-            SELECT v.length_meters
-            FROM dim_vessel v
-            {length_filter}
-            """,
-            vessel_params,
-        ),
-        "vessels": (
-            f"""
-            SELECT
-                v.mmsi,
-                coalesce(nullif(trim(v.vessel_name), ''), v.mmsi)
-                    AS vessel_name,
-                v.call_sign,
-                v.imo,
-                v.vessel_type_code,
-                v.length_meters,
-                v.width_meters,
-                v.destination,
-                v.eta_resolved_at,
-                v.draught_meters,
-                v.voyage_updated_at
-            FROM dim_vessel v
-            {vessel_filter}
-            ORDER BY (v.vessel_name IS NULL OR trim(v.vessel_name) = ''),
-                     v.vessel_name, v.mmsi
-            """,
-            vessel_params,
-        ),
-    }
-
-    results: dict[str, pd.DataFrame] = {}
-    for name, (sql, query_params) in queries.items():
-        result = query_df(sql, query_params)
-        if isinstance(result, QueryError):
-            return result
-        results[name] = result
-
-    row = results["kpis"].iloc[0]
-    kpis = {
-        "voyage_updates": row["voyage_updates"],
-        "unique_vessels": row["unique_vessels"],
-        "updates_with_destination": row["updates_with_destination"],
-        "updates_with_eta": row["updates_with_eta"],
-        "updates_with_draught": row["updates_with_draught"],
-        "vessels_with_dimension": row["vessels_with_dimension"],
-    }
-
-    vessel_types = results["vessel_types"].copy()
-    vessel_types["type_label"] = vessel_types["vessel_type_code"].apply(
-        vessel_type_label
-    )
-    vessel_types = (
-        vessel_types.groupby("type_label", as_index=False)["vessels"]
-        .sum()
-        .sort_values(["vessels", "type_label"], ascending=[False, True])
-        .reset_index(drop=True)
-    )
-
-    vessels = results["vessels"].copy()
-    vessels["type_label"] = vessels["vessel_type_code"].apply(vessel_type_label)
-
-    return VoyageData(
-        kpis=kpis,
-        destinations=results["destinations"],
-        eta_per_day=results["eta_per_day"],
-        draughts=results["draughts"],
-        updates=results["updates"],
-        vessel_types=vessel_types,
-        vessel_lengths=results["vessel_lengths"],
-        vessels=vessels,
-    )
-
-
-@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
-def load_aton() -> AtonData | QueryError:
-    """Load AtoN reference rows and type counts, ignoring page filters."""
-    locations = query_df(
-        """
-        SELECT mmsi, name, aton_type_code, latitude, longitude
-        FROM dim_aid_to_navigation
-        WHERE latitude IS NOT NULL
-          AND longitude IS NOT NULL
-        ORDER BY aton_type_code, name, mmsi
-        """
-    )
-    if isinstance(locations, QueryError):
-        return locations
-
-    type_counts = query_df(
-        """
-        SELECT
-            coalesce(CAST(aton_type_code AS VARCHAR), 'Unknown') AS aton_type,
-            count(*) AS count
-        FROM dim_aid_to_navigation
-        GROUP BY 1
-        ORDER BY 2 DESC, 1
-        """
-    )
-    if isinstance(type_counts, QueryError):
-        return type_counts
-
-    return AtonData(locations=locations, type_counts=type_counts)
-
-
-@st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
 def load_daily_trends(
     start_date: date,
     end_date: date,
@@ -1617,8 +1409,6 @@ def load_coverage() -> CoverageData | QueryError:
         UNION ALL SELECT 'dim_port', count(*) FROM dim_port
         UNION ALL SELECT 'dim_maritime_area', count(*) FROM dim_maritime_area
         UNION ALL SELECT 'dim_date', count(*) FROM dim_date
-        UNION ALL SELECT 'dim_aid_to_navigation', count(*)
-            FROM dim_aid_to_navigation
         UNION ALL SELECT 'fact_position_reports', count(*)
             FROM fact_position_reports
         UNION ALL SELECT 'fact_voyage_updates', count(*)

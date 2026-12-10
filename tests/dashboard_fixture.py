@@ -73,26 +73,6 @@ def create_serving_fixture(path: str) -> None:
     )
     con.execute(
         """
-        CREATE TABLE dim_aid_to_navigation (
-            mmsi VARCHAR PRIMARY KEY,
-            name VARCHAR,
-            name_extension VARCHAR,
-            aton_type_code INTEGER,
-            type_code INTEGER,
-            epfd_fix_type INTEGER,
-            latitude DOUBLE,
-            longitude DOUBLE,
-            position_accuracy BOOLEAN,
-            length_meters FLOAT,
-            width_meters FLOAT,
-            off_position BOOLEAN,
-            virtual_aton BOOLEAN,
-            updated_at TIMESTAMP
-        )
-        """
-    )
-    con.execute(
-        """
         CREATE TABLE fact_voyage_updates (
             voyage_id BIGINT,
             mmsi VARCHAR,
@@ -346,60 +326,6 @@ def create_serving_fixture(path: str) -> None:
                 5.0,
                 9000002,
                 "2024-01-02 02:00:00",
-            ),
-        ],
-    )
-    con.executemany(
-        "INSERT INTO dim_aid_to_navigation VALUES "
-        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            (
-                "991234567",
-                "Test Buoy A",
-                None,
-                1,
-                1,
-                1,
-                1.30,
-                103.80,
-                True,
-                None,
-                None,
-                False,
-                False,
-                "2024-01-01 00:00:00",
-            ),
-            (
-                "991234568",
-                "Test Buoy B",
-                None,
-                2,
-                2,
-                1,
-                1.40,
-                103.90,
-                True,
-                None,
-                None,
-                False,
-                False,
-                "2024-01-01 00:00:00",
-            ),
-            (
-                "991234569",
-                "Test Buoy C",
-                None,
-                1,
-                1,
-                1,
-                1.50,
-                104.00,
-                True,
-                None,
-                None,
-                False,
-                False,
-                "2024-01-01 00:00:00",
             ),
         ],
     )

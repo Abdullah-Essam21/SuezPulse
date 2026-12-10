@@ -68,10 +68,9 @@ After the pipeline has written `data/maritime_serving.duckdb`, start the app:
 streamlit run dashboard/app.py
 ```
 
-Phase 1 covers the Overview page, Phase 2 covers the Vessel movement page,
-Phase 3 covers the Ports and calls page, Phase 4 covers the Voyages and fleet
-page, and Phase 5 covers the Daily trends and coverage page. All five pages are
-complete.
+The dashboard has four pages: Overview, Vessel movement, Ports and calls, and
+Daily trends and coverage. Fleet composition (vessel types and lengths) is shown
+on the Overview page.
 
 ## Read the data
 

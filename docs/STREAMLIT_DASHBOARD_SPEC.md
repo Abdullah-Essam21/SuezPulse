@@ -89,13 +89,17 @@ Main questions:
 
 ## 5. Information architecture
 
-Five pages, one sidebar:
+Four pages, one sidebar:
 
 1. Overview
 2. Vessel movement
 3. Ports and calls
-4. Voyages and fleet
-5. Daily trends and coverage
+4. Daily trends and coverage
+
+The former Voyages and fleet page was removed because the live feed leaves most
+of it empty. Its two populated charts (vessel count by type and vessel length
+distribution) now render on the Overview page, and the empty AtoN sections were
+dropped.
 
 The sidebar also holds the global date range and a data freshness line. Page
 specific filters sit at the top of each page.
@@ -316,7 +320,11 @@ and coordinates. This works even when there are no calls. It is current
 reference data and ignores the date range, the call filters, and the global
 vessel search.
 
-### 7.4 Voyages and fleet
+### 7.4 Voyages and fleet (removed)
+
+> This page was removed because voyage updates, destinations, ETAs, draughts,
+> and AtoN are usually empty in the live feed. The vessel count by type and
+> vessel length distribution charts moved to the Overview page.
 
 Questions: what destinations are reported, what ETAs are coming, what vessels
 exist.
@@ -640,7 +648,10 @@ Acceptance:
 
 Depends on: Phase 1.
 
-### Phase 4: Voyages and fleet
+### Phase 4: Voyages and fleet (removed)
+
+> Removed from the dashboard. The vessel type and length charts live on the
+> Overview page; the voyage and AtoN sections were dropped.
 
 Scope:
 

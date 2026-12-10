@@ -274,7 +274,6 @@ class DashboardDailyTest(unittest.TestCase):
             "dim_port": "4",
             "dim_maritime_area": "1",
             "dim_date": "2",
-            "dim_aid_to_navigation": "3",
             "fact_position_reports": "3",
             "fact_voyage_updates": "5",
             "fact_vessel_activity": "3",
@@ -409,14 +408,14 @@ class DashboardDailyTest(unittest.TestCase):
 
     def test_coverage_missing_table_returns_error(self) -> None:
         con = duckdb.connect(self.db_path)
-        con.execute("DROP TABLE dim_aid_to_navigation")
+        con.execute("DROP TABLE dim_port")
         con.close()
         self._clear_caches()
 
         result = data.load_coverage()
         self.assertIsInstance(result, data.QueryError)
         self.assertIn(
-            "Table dim_aid_to_navigation is not available",
+            "Table dim_port is not available",
             result.message,
         )
 

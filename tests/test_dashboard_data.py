@@ -50,8 +50,7 @@ class DashboardDataTest(unittest.TestCase):
         data.load_port_filter_options.clear()
         data.load_port_calls.clear()
         data.load_port_directory.clear()
-        data.load_voyages.clear()
-        data.load_aton.clear()
+        data.load_fleet_composition.clear()
         data.load_daily_trends.clear()
         data.load_coverage.clear()
 
