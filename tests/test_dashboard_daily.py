@@ -128,10 +128,15 @@ class DashboardDailyTest(unittest.TestCase):
         )
         self.assertTrue(pd.isna(result.kpis["average_speed_knots"]))
         self.assertEqual(int(result.kpis["port_calls"]), 0)
+        self.assertTrue(result.active_vessels_per_hour.empty)
         self.assertTrue(result.active_vessels_per_day.empty)
+        self.assertTrue(result.distance_per_hour.empty)
         self.assertTrue(result.distance_per_day.empty)
+        self.assertTrue(result.activity_minutes_per_hour.empty)
         self.assertTrue(result.activity_minutes_per_day.empty)
+        self.assertTrue(result.port_calls_per_hour.empty)
         self.assertTrue(result.port_calls_per_day.empty)
+        self.assertTrue(result.signal_gap_per_hour.empty)
         self.assertTrue(result.signal_gap_per_day.empty)
         self.assertTrue(result.top_vessels_by_distance.empty)
 
@@ -167,6 +172,78 @@ class DashboardDailyTest(unittest.TestCase):
             float(second_day.kpis["average_speed_knots"]), 7.0
         )
         self.assertEqual(int(second_day.kpis["port_calls"]), 2)
+
+    def test_hourly_frames(self) -> None:
+        result = self._trends()
+        self.assertEqual(
+            [int(value) for value in result.active_vessels_per_hour["hour"]],
+            [0, 10, 11],
+        )
+        self.assertEqual(
+            list(result.active_vessels_per_hour["hour_label"]),
+            ["00:00", "10:00", "11:00"],
+        )
+        self.assertEqual(
+            [
+                int(value)
+                for value in result.active_vessels_per_hour["active_vessels"]
+            ],
+            [1, 1, 1],
+        )
+        self.assertEqual(
+            [int(value) for value in result.distance_per_hour["hour"]],
+            [0, 10, 11],
+        )
+        self.assertEqual(
+            [
+                float(value)
+                for value in result.distance_per_hour["distance_nm"]
+            ],
+            [0.0, 0.0, 0.0],
+        )
+        activity = dict(
+            zip(
+                result.activity_minutes_per_hour["movement_type"],
+                result.activity_minutes_per_hour["minutes"],
+            )
+        )
+        self.assertAlmostEqual(float(activity["Moving"]), 30.0)
+        self.assertAlmostEqual(float(activity["Stationary"]), 30.0)
+        self.assertEqual(
+            [int(value) for value in result.activity_minutes_per_hour["hour"]],
+            [10, 10],
+        )
+        self.assertEqual(
+            [int(value) for value in result.port_calls_per_hour["hour"]],
+            [1, 12],
+        )
+        self.assertEqual(
+            [
+                int(value)
+                for value in result.port_calls_per_hour["port_calls"]
+            ],
+            [1, 2],
+        )
+        self.assertEqual(
+            [int(value) for value in result.signal_gap_per_hour["hour"]],
+            [23],
+        )
+        self.assertAlmostEqual(
+            float(
+                result.signal_gap_per_hour.loc[0, "signal_gap_minutes"]
+            ),
+            60.0,
+        )
+
+        alpha = self._trends(mmsi=ALPHA)
+        self.assertEqual(
+            [
+                int(value)
+                for value in alpha.port_calls_per_hour["port_calls"]
+            ],
+            [2],
+        )
+        self.assertTrue(alpha.signal_gap_per_hour.empty)
 
     def test_active_vessels_per_day(self) -> None:
         result = self._trends()

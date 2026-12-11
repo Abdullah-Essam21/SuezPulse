@@ -66,10 +66,16 @@ class DashboardAppTest(unittest.TestCase):
         self.assertEqual(metrics["Active vessels"], "2")
         self.assertEqual(metrics["Port calls"], "3")
         self.assertEqual(metrics["Active days"], "2")
-        self.assertEqual(len(app.subheader), 8)
+        self.assertEqual(len(app.subheader), 11)
         labels = [subheader.value for subheader in app.subheader]
         self.assertIn("Vessel count by type", labels)
         self.assertIn("Vessel length distribution", labels)
+        for label in (
+            "Positions per hour",
+            "Active vessels per hour",
+            "Port calls per hour",
+        ):
+            self.assertIn(label, labels)
 
         app.date_input[0].set_value(date(2024, 1, 1))
         app.date_input[1].set_value(date(2024, 1, 1))
@@ -199,6 +205,7 @@ class DashboardAppTest(unittest.TestCase):
             "Ports by call count",
             "Top ports by calls",
             "Top ports by median dwell",
+            "Calls per hour",
             "Calls per day",
             "Confidence level distribution",
             "Destination match status",
@@ -295,10 +302,15 @@ class DashboardAppTest(unittest.TestCase):
 
         labels = [subheader.value for subheader in app.subheader]
         for label in (
+            "Active vessels per hour",
             "Active vessels per day",
+            "Distance per hour",
             "Distance per day",
+            "Activity minutes per hour by movement type",
             "Activity minutes per day by movement type",
+            "Port calls per hour",
             "Port calls per day",
+            "Signal gap minutes per hour",
             "Signal gap minutes per day",
             "Top 10 vessels by distance",
             "Coverage",

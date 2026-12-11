@@ -67,7 +67,8 @@ def create_serving_fixture(path: str) -> None:
             is_signal_gap BOOLEAN,
             is_invalid_movement BOOLEAN,
             maritime_area_key BIGINT,
-            within_port_radius BOOLEAN
+            within_port_radius BOOLEAN,
+            previous_timestamp_utc TIMESTAMP
         )
         """
     )
@@ -201,7 +202,7 @@ def create_serving_fixture(path: str) -> None:
     )
     con.executemany(
         "INSERT INTO fact_position_reports VALUES "
-        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             (
                 "111111111",
@@ -218,6 +219,7 @@ def create_serving_fixture(path: str) -> None:
                 False,
                 1,
                 True,
+                None,
             ),
             (
                 "111111111",
@@ -234,6 +236,7 @@ def create_serving_fixture(path: str) -> None:
                 False,
                 1,
                 True,
+                "2024-01-01 10:00:00",
             ),
             (
                 "222222222",
@@ -250,6 +253,7 @@ def create_serving_fixture(path: str) -> None:
                 True,
                 None,
                 False,
+                "2024-01-01 23:00:00",
             ),
         ],
     )

@@ -112,6 +112,7 @@ def render(start_date: date, end_date: date, vessel_search: str) -> None:
     with right:
         _render_top_ports_by_dwell(data.top_ports_by_dwell)
 
+    _render_calls_per_hour(data.calls_per_hour)
     _render_calls_per_day(data.calls_per_day)
 
     left, right = st.columns(2)
@@ -267,6 +268,37 @@ def _render_top_ports_by_dwell(frame: pd.DataFrame) -> None:
         width="stretch",
     )
     st.caption("Closed calls only.")
+
+
+def _render_calls_per_hour(frame: pd.DataFrame) -> None:
+    st.subheader("Calls per hour")
+    if frame.empty:
+        empty_state(NO_CALLS)
+        return
+
+    max_calls = float(frame["port_calls"].max())
+    base = alt.Chart(frame).encode(
+        x=alt.X(
+            "hour_label:N",
+            title="Hour of day (UTC)",
+            axis=alt.Axis(labelAngle=0),
+        ),
+        y=alt.Y(
+            "port_calls:Q",
+            title="Port calls",
+            scale=alt.Scale(domainMax=max_calls * 1.15),
+        ),
+        tooltip=[
+            alt.Tooltip("hour_label:N", title="Hour"),
+            alt.Tooltip("port_calls:Q", title="Port calls", format=","),
+        ],
+    )
+    chart = base.mark_bar(color=ACCENT)
+    if len(frame) <= 14:
+        chart = chart + base.mark_text(dy=-6, color=TEXT).encode(
+            text=alt.Text("port_calls:Q", format=",")
+        )
+    st.altair_chart(finalize_chart(chart), width="stretch")
 
 
 def _render_calls_per_day(frame: pd.DataFrame) -> None:

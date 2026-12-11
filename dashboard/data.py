@@ -51,11 +51,14 @@ class OverviewData:
     """Everything the Overview page needs for one filter combination."""
 
     kpis: dict[str, Any]
+    positions_per_hour: pd.DataFrame
     positions_per_day: pd.DataFrame
+    active_vessels_per_hour: pd.DataFrame
     active_vessels_per_day: pd.DataFrame
     transponder_counts: pd.DataFrame
     area_counts: pd.DataFrame
     latest_positions: pd.DataFrame
+    port_calls_per_hour: pd.DataFrame
     port_calls_per_day: pd.DataFrame
 
 
@@ -89,6 +92,7 @@ class PortCallData:
     ports_map: pd.DataFrame
     top_ports_by_calls: pd.DataFrame
     top_ports_by_dwell: pd.DataFrame
+    calls_per_hour: pd.DataFrame
     calls_per_day: pd.DataFrame
     confidence_counts: pd.DataFrame
     match_counts: pd.DataFrame
@@ -109,10 +113,15 @@ class DailyTrendsData:
     """Everything the Daily trends page needs for one filter combination."""
 
     kpis: dict[str, Any]
+    active_vessels_per_hour: pd.DataFrame
     active_vessels_per_day: pd.DataFrame
+    distance_per_hour: pd.DataFrame
     distance_per_day: pd.DataFrame
+    activity_minutes_per_hour: pd.DataFrame
     activity_minutes_per_day: pd.DataFrame
+    port_calls_per_hour: pd.DataFrame
     port_calls_per_day: pd.DataFrame
+    signal_gap_per_hour: pd.DataFrame
     signal_gap_per_day: pd.DataFrame
     top_vessels_by_distance: pd.DataFrame
 
@@ -490,6 +499,19 @@ def load_overview(
             """,
             position_params + call_params,
         ),
+        "positions_per_hour": (
+            f"""
+            SELECT
+                extract(hour FROM p.timestamp_utc)::INTEGER AS hour,
+                strftime(p.timestamp_utc, '%H:00') AS hour_label,
+                count(*) AS positions
+            FROM fact_position_reports p
+            WHERE {position_where}
+            GROUP BY 1, 2
+            ORDER BY 1
+            """,
+            position_params,
+        ),
         "positions_per_day": (
             f"""
             SELECT
@@ -498,6 +520,26 @@ def load_overview(
             FROM fact_position_reports p
             WHERE {position_where}
             GROUP BY 1
+            ORDER BY 1
+            """,
+            position_params,
+        ),
+        "active_vessels_per_hour": (
+            f"""
+            WITH per_hour AS (
+                SELECT
+                    date_trunc('hour', p.timestamp_utc) AS actual_hour,
+                    count(DISTINCT p.mmsi) AS active_vessels
+                FROM fact_position_reports p
+                WHERE {position_where}
+                GROUP BY 1
+            )
+            SELECT
+                extract(hour FROM actual_hour)::INTEGER AS hour,
+                strftime(actual_hour, '%H:00') AS hour_label,
+                sum(active_vessels) AS active_vessels
+            FROM per_hour
+            GROUP BY 1, 2
             ORDER BY 1
             """,
             position_params,
@@ -563,6 +605,19 @@ def load_overview(
             """,
             position_params,
         ),
+        "port_calls_per_hour": (
+            f"""
+            SELECT
+                extract(hour FROM c.arrival_timestamp)::INTEGER AS hour,
+                strftime(c.arrival_timestamp, '%H:00') AS hour_label,
+                count(*) AS port_calls
+            FROM fact_port_calls c
+            WHERE {call_where}
+            GROUP BY 1, 2
+            ORDER BY 1
+            """,
+            call_params,
+        ),
         "port_calls_per_day": (
             f"""
             SELECT
@@ -587,11 +642,14 @@ def load_overview(
     kpi_row = results["kpis"].iloc[0].to_dict()
     return OverviewData(
         kpis=kpi_row,
+        positions_per_hour=results["positions_per_hour"],
         positions_per_day=results["positions_per_day"],
+        active_vessels_per_hour=results["active_vessels_per_hour"],
         active_vessels_per_day=results["active_vessels_per_day"],
         transponder_counts=results["transponder_counts"],
         area_counts=results["area_counts"],
         latest_positions=results["latest_positions"],
+        port_calls_per_hour=results["port_calls_per_hour"],
         port_calls_per_day=results["port_calls_per_day"],
     )
 
@@ -992,6 +1050,19 @@ def load_port_calls(
             """,
             params,
         ),
+        "calls_per_hour": (
+            f"""
+            SELECT
+                extract(hour FROM c.arrival_timestamp)::INTEGER AS hour,
+                strftime(c.arrival_timestamp, '%H:00') AS hour_label,
+                count(*) AS port_calls
+            FROM fact_port_calls c
+            WHERE {where}
+            GROUP BY 1, 2
+            ORDER BY 1
+            """,
+            params,
+        ),
         "calls_per_day": (
             f"""
             SELECT
@@ -1151,6 +1222,7 @@ def load_port_calls(
         ports_map=results["ports_map"],
         top_ports_by_calls=results["top_ports_by_calls"],
         top_ports_by_dwell=results["top_ports_by_dwell"],
+        calls_per_hour=results["calls_per_hour"],
         calls_per_day=results["calls_per_day"],
         confidence_counts=results["confidence_counts"],
         match_counts=results["match_counts"],
@@ -1201,6 +1273,44 @@ def load_daily_trends(
         call_where += " AND c.mmsi = ?"
         call_params.append(mmsi)
 
+    segment_clauses = [
+        "a.activity_state IN ("
+        "'STATIONARY', 'SLOW_MOVEMENT', 'MOVING', 'HIGH_SPEED')",
+        "a.activity_end_timestamp > a.activity_start_timestamp",
+        "a.activity_end_timestamp >= ?",
+        "a.activity_start_timestamp < ? + INTERVAL '1 day'",
+    ]
+    segment_params: list[Any] = [start_date, end_date]
+    segment_vessel, segment_vessel_params = _vessel_search_clause(
+        "a.mmsi", vessel_search
+    )
+    if segment_vessel:
+        segment_clauses.append(segment_vessel)
+        segment_params.extend(segment_vessel_params)
+    if mmsi:
+        segment_clauses.append("a.mmsi = ?")
+        segment_params.append(mmsi)
+    segment_where = " AND ".join(segment_clauses)
+
+    gap_clauses = [
+        "coalesce(f.is_signal_gap, false)",
+        "f.previous_timestamp_utc IS NOT NULL",
+        "f.timestamp_utc > f.previous_timestamp_utc",
+        "f.timestamp_utc >= ?",
+        "f.previous_timestamp_utc < ? + INTERVAL '1 day'",
+    ]
+    gap_params: list[Any] = [start_date, end_date]
+    gap_vessel, gap_vessel_params = _vessel_search_clause(
+        "f.mmsi", vessel_search
+    )
+    if gap_vessel:
+        gap_clauses.append(gap_vessel)
+        gap_params.extend(gap_vessel_params)
+    if mmsi:
+        gap_clauses.append("f.mmsi = ?")
+        gap_params.append(mmsi)
+    gap_where = " AND ".join(gap_clauses)
+
     queries: dict[str, tuple[str, list[Any]]] = {
         "kpis": (
             f"""
@@ -1235,6 +1345,26 @@ def load_daily_trends(
             """,
             daily_params + position_params + call_params,
         ),
+        "active_vessels_per_hour": (
+            f"""
+            WITH per_hour AS (
+                SELECT
+                    date_trunc('hour', p.timestamp_utc) AS actual_hour,
+                    count(DISTINCT p.mmsi) AS active_vessels
+                FROM fact_position_reports p
+                WHERE {position_where}
+                GROUP BY 1
+            )
+            SELECT
+                extract(hour FROM actual_hour)::INTEGER AS hour,
+                strftime(actual_hour, '%H:00') AS hour_label,
+                sum(active_vessels) AS active_vessels
+            FROM per_hour
+            GROUP BY 1, 2
+            ORDER BY 1
+            """,
+            position_params,
+        ),
         "active_vessels_per_day": (
             f"""
             SELECT
@@ -1248,6 +1378,37 @@ def load_daily_trends(
             """,
             daily_params,
         ),
+        "distance_per_hour": (
+            f"""
+            WITH ordered AS (
+                SELECT
+                    p.mmsi,
+                    date_trunc('hour', p.timestamp_utc) AS actual_hour,
+                    extract(hour FROM p.timestamp_utc)::INTEGER AS hour,
+                    p.distance_from_previous_nm,
+                    row_number() OVER (
+                        PARTITION BY
+                            p.mmsi, date_trunc('hour', p.timestamp_utc)
+                        ORDER BY p.timestamp_utc
+                    ) AS position_rank
+                FROM fact_position_reports p
+                WHERE {position_where}
+            )
+            SELECT
+                hour,
+                strftime(min(actual_hour), '%H:00') AS hour_label,
+                coalesce(sum(
+                    CASE
+                        WHEN position_rank > 1
+                        THEN coalesce(distance_from_previous_nm, 0.0)
+                    END
+                ), 0) AS distance_nm
+            FROM ordered
+            GROUP BY hour
+            ORDER BY hour
+            """,
+            position_params,
+        ),
         "distance_per_day": (
             f"""
             SELECT
@@ -1260,6 +1421,61 @@ def load_daily_trends(
             ORDER BY d.date
             """,
             daily_params,
+        ),
+        "activity_minutes_per_hour": (
+            f"""
+            WITH segments AS (
+                SELECT
+                    a.mmsi,
+                    a.activity_state,
+                    a.activity_start_timestamp AS start_ts,
+                    a.activity_end_timestamp AS end_ts
+                FROM fact_vessel_activity a
+                WHERE {segment_where}
+            ),
+            expanded AS (
+                SELECT
+                    s.start_ts,
+                    s.end_ts,
+                    s.activity_state,
+                    h.hour_start
+                FROM segments s
+                CROSS JOIN LATERAL (
+                    SELECT unnest(generate_series(
+                        date_trunc('hour', s.start_ts),
+                        date_trunc('hour', s.end_ts),
+                        INTERVAL 1 HOUR
+                    )) AS hour_start
+                ) h
+            ),
+            split_minutes AS (
+                SELECT
+                    e.hour_start,
+                    e.activity_state,
+                    date_diff(
+                        'millisecond',
+                        greatest(e.start_ts, e.hour_start),
+                        least(e.end_ts, e.hour_start + INTERVAL 1 HOUR)
+                    ) / 60000.0 AS minutes
+                FROM expanded e
+                WHERE least(e.end_ts, e.hour_start + INTERVAL 1 HOUR)
+                    > greatest(e.start_ts, e.hour_start)
+            )
+            SELECT
+                extract(hour FROM hour_start)::INTEGER AS hour,
+                strftime(min(hour_start), '%H:00') AS hour_label,
+                CASE activity_state
+                    WHEN 'MOVING' THEN 'Moving'
+                    WHEN 'SLOW_MOVEMENT' THEN 'Slow movement'
+                    WHEN 'STATIONARY' THEN 'Stationary'
+                    WHEN 'HIGH_SPEED' THEN 'High speed'
+                END AS movement_type,
+                sum(minutes) AS minutes
+            FROM split_minutes
+            GROUP BY hour, activity_state
+            ORDER BY hour, movement_type
+            """,
+            segment_params,
         ),
         "activity_minutes_per_day": (
             f"""
@@ -1300,6 +1516,19 @@ def load_daily_trends(
             """,
             daily_params,
         ),
+        "port_calls_per_hour": (
+            f"""
+            SELECT
+                extract(hour FROM c.arrival_timestamp)::INTEGER AS hour,
+                strftime(c.arrival_timestamp, '%H:00') AS hour_label,
+                count(*) AS port_calls
+            FROM fact_port_calls c
+            WHERE {call_where}
+            GROUP BY 1, 2
+            ORDER BY 1
+            """,
+            call_params,
+        ),
         "port_calls_per_day": (
             f"""
             SELECT
@@ -1311,6 +1540,51 @@ def load_daily_trends(
             ORDER BY 1
             """,
             call_params,
+        ),
+        "signal_gap_per_hour": (
+            f"""
+            WITH gaps AS (
+                SELECT
+                    f.previous_timestamp_utc AS start_ts,
+                    f.timestamp_utc AS end_ts
+                FROM fact_position_reports f
+                WHERE {gap_where}
+            ),
+            expanded AS (
+                SELECT
+                    g.start_ts,
+                    g.end_ts,
+                    h.hour_start
+                FROM gaps g
+                CROSS JOIN LATERAL (
+                    SELECT unnest(generate_series(
+                        date_trunc('hour', g.start_ts),
+                        date_trunc('hour', g.end_ts),
+                        INTERVAL 1 HOUR
+                    )) AS hour_start
+                ) h
+            ),
+            split_minutes AS (
+                SELECT
+                    e.hour_start,
+                    date_diff(
+                        'millisecond',
+                        greatest(e.start_ts, e.hour_start),
+                        least(e.end_ts, e.hour_start + INTERVAL 1 HOUR)
+                    ) / 60000.0 AS minutes
+                FROM expanded e
+                WHERE least(e.end_ts, e.hour_start + INTERVAL 1 HOUR)
+                    > greatest(e.start_ts, e.hour_start)
+            )
+            SELECT
+                extract(hour FROM hour_start)::INTEGER AS hour,
+                strftime(min(hour_start), '%H:00') AS hour_label,
+                sum(minutes) AS signal_gap_minutes
+            FROM split_minutes
+            GROUP BY hour
+            ORDER BY hour
+            """,
+            gap_params,
         ),
         "signal_gap_per_day": (
             f"""
@@ -1362,10 +1636,15 @@ def load_daily_trends(
     }
     return DailyTrendsData(
         kpis=kpis,
+        active_vessels_per_hour=results["active_vessels_per_hour"],
         active_vessels_per_day=results["active_vessels_per_day"],
+        distance_per_hour=results["distance_per_hour"],
         distance_per_day=results["distance_per_day"],
+        activity_minutes_per_hour=results["activity_minutes_per_hour"],
         activity_minutes_per_day=results["activity_minutes_per_day"],
+        port_calls_per_hour=results["port_calls_per_hour"],
         port_calls_per_day=results["port_calls_per_day"],
+        signal_gap_per_hour=results["signal_gap_per_hour"],
         signal_gap_per_day=results["signal_gap_per_day"],
         top_vessels_by_distance=results["top_vessels_by_distance"],
     )

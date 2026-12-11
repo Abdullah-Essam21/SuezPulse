@@ -44,8 +44,10 @@ def render(start_date: date, end_date: date, vessel_search: str) -> None:
 
     left, right = st.columns(2)
     with left:
+        _render_positions_per_hour(data.positions_per_hour)
         _render_positions_per_day(data.positions_per_day)
     with right:
+        _render_active_vessels_per_hour(data.active_vessels_per_hour)
         _render_active_vessels_per_day(data.active_vessels_per_day)
 
     left, right = st.columns(2)
@@ -61,6 +63,7 @@ def render(start_date: date, end_date: date, vessel_search: str) -> None:
         _render_vessel_lengths(composition.vessel_lengths)
 
     _render_latest_positions(data.latest_positions)
+    _render_port_calls_per_hour(data.port_calls_per_hour)
     _render_port_calls_per_day(data.port_calls_per_day)
 
 
@@ -95,6 +98,30 @@ def _render_kpis(kpis: dict) -> None:
     )
 
 
+def _render_positions_per_hour(frame: pd.DataFrame) -> None:
+    st.subheader("Positions per hour")
+    if frame.empty:
+        empty_state(NO_POSITIONS)
+        return
+    chart = (
+        alt.Chart(frame)
+        .mark_line(color=ACCENT, strokeWidth=2)
+        .encode(
+            x=alt.X(
+                "hour_label:N",
+                title="Hour of day (UTC)",
+                axis=alt.Axis(labelAngle=0),
+            ),
+            y=alt.Y("positions:Q", title="Positions"),
+            tooltip=[
+                alt.Tooltip("hour_label:N", title="Hour"),
+                alt.Tooltip("positions:Q", title="Positions", format=","),
+            ],
+        )
+    )
+    st.altair_chart(finalize_chart(chart), width="stretch")
+
+
 def _render_positions_per_day(frame: pd.DataFrame) -> None:
     st.subheader("Positions per day")
     if frame.empty:
@@ -113,6 +140,30 @@ def _render_positions_per_day(frame: pd.DataFrame) -> None:
             tooltip=[
                 alt.Tooltip("date:T", title="Date", format="%Y-%m-%d"),
                 alt.Tooltip("positions:Q", title="Positions", format=","),
+            ],
+        )
+    )
+    st.altair_chart(finalize_chart(chart), width="stretch")
+
+
+def _render_active_vessels_per_hour(frame: pd.DataFrame) -> None:
+    st.subheader("Active vessels per hour")
+    if frame.empty:
+        empty_state(NO_DAILY)
+        return
+    chart = (
+        alt.Chart(frame)
+        .mark_line(color=ACCENT, strokeWidth=2)
+        .encode(
+            x=alt.X(
+                "hour_label:N",
+                title="Hour of day (UTC)",
+                axis=alt.Axis(labelAngle=0),
+            ),
+            y=alt.Y("active_vessels:Q", title="Vessels"),
+            tooltip=[
+                alt.Tooltip("hour_label:N", title="Hour"),
+                alt.Tooltip("active_vessels:Q", title="Vessels", format=","),
             ],
         )
     )
@@ -305,6 +356,36 @@ def _render_latest_positions(frame: pd.DataFrame) -> None:
         },
     )
     st.pydeck_chart(deck, height=420)
+
+
+def _render_port_calls_per_hour(frame: pd.DataFrame) -> None:
+    st.subheader("Port calls per hour")
+    if frame.empty:
+        empty_state(NO_CALLS)
+        return
+    max_calls = float(frame["port_calls"].max())
+    base = alt.Chart(frame).encode(
+        x=alt.X(
+            "hour_label:N",
+            title="Hour of day (UTC)",
+            axis=alt.Axis(labelAngle=0),
+        ),
+        y=alt.Y(
+            "port_calls:Q",
+            title="Port calls",
+            scale=alt.Scale(domainMax=max_calls * 1.15),
+        ),
+        tooltip=[
+            alt.Tooltip("hour_label:N", title="Hour"),
+            alt.Tooltip("port_calls:Q", title="Port calls", format=","),
+        ],
+    )
+    chart = base.mark_bar(color=ACCENT)
+    if len(frame) <= 14:
+        chart = chart + base.mark_text(dy=-6, color=TEXT).encode(
+            text=alt.Text("port_calls:Q", format=",")
+        )
+    st.altair_chart(finalize_chart(chart), width="stretch")
 
 
 def _render_port_calls_per_day(frame: pd.DataFrame) -> None:

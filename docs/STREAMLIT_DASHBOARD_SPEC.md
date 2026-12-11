@@ -202,13 +202,16 @@ KPI row:
 
 Charts:
 
-1. Positions per day (line).
-2. Active vessels per day (line).
+1. Positions per hour of day (line), totalled across all days in the selected
+   range, with positions per day (line) below it.
+2. Active vessels per hour of day (line), totalled across all days, with active
+   vessels per day (line) below it.
 3. Vessel count by transponder class (bar, A, B, and Unknown if present).
 4. Observations by maritime area, top 10 (horizontal bar). Exclude positions
    without a maritime area; they are counted in coverage.
 5. Latest position per vessel on a map (scatter).
-6. Port calls per day (bar). Empty state if zero.
+6. Port calls per hour of day (bar), totalled across all days, with port calls
+   per day (bar) below it. Empty state if zero.
 
 Source: `fact_position_reports`, `dim_vessel`, `dim_maritime_area`,
 `dim_date`, `fact_port_calls`, `fact_daily_vessel_activity`.
@@ -295,7 +298,8 @@ Charts:
 1. Ports on a map, size by call count (scatter). Empty state if zero calls.
 2. Top 10 ports by calls (horizontal bar).
 3. Top 10 ports by median dwell, closed calls only (horizontal bar).
-4. Calls per day (bar).
+4. Calls per hour of day (bar), totalled across all days, with calls per day
+   (bar) below it.
 5. Confidence level distribution (bar).
 6. Destination match status distribution (bar).
 
@@ -403,14 +407,20 @@ KPI row:
 
 Charts:
 
-1. Active vessels per day (line).
-2. Distance per day (line).
-3. Activity minutes per day by movement type, stacked (area or bar), using
-   `moving_minutes`, `stationary_minutes`, `slow_movement_minutes`, and
-   `high_speed_minutes`. Do not group the daily table by `activity_state`; that
-   column belongs to `fact_vessel_activity`.
-4. Port calls per day (bar).
-5. Signal gap minutes per day (line).
+1. Active vessels per hour of day (line), totalled across all days, with active
+   vessels per day (line) below it.
+2. Distance per hour of day (line), totalled across all days, with distance per
+   day (line) below it.
+3. Activity minutes per hour of day by movement type, then the per-day version
+   below it, stacked (area or bar). The daily view uses `moving_minutes`,
+   `stationary_minutes`, `slow_movement_minutes`, and `high_speed_minutes`.
+   The hourly view prorates `fact_vessel_activity` segments into hour buckets
+   and totals the same hour across all days. Do not group the daily table by
+   `activity_state`; that column belongs to `fact_vessel_activity`.
+4. Port calls per hour of day (bar), totalled across all days, with port calls
+   per day (bar) below it.
+5. Signal gap minutes per hour of day (line), with the per-day version below
+   it.
 6. Top 10 vessels by distance (horizontal bar).
 
 Use `dim_date` for joins and labels only. Do not render the full calendar as a

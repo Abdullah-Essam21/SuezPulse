@@ -84,16 +84,21 @@ def render(start_date: date, end_date: date, vessel_search: str) -> None:
 
     left, right = st.columns(2)
     with left:
+        _render_active_vessels_per_hour(data.active_vessels_per_hour)
         _render_active_vessels(data.active_vessels_per_day)
     with right:
+        _render_distance_per_hour(data.distance_per_hour)
         _render_distance(data.distance_per_day)
 
+    _render_activity_minutes_per_hour(data.activity_minutes_per_hour)
     _render_activity_minutes(data.activity_minutes_per_day)
 
     left, right = st.columns(2)
     with left:
+        _render_port_calls_per_hour(data.port_calls_per_hour)
         _render_port_calls(data.port_calls_per_day)
     with right:
+        _render_signal_gaps_per_hour(data.signal_gap_per_hour)
         _render_signal_gaps(data.signal_gap_per_day)
 
     _render_top_vessels(data.top_vessels_by_distance)
@@ -127,6 +132,33 @@ def _render_kpis(kpis: dict) -> None:
     second[2].metric("Port calls", format_count(kpis.get("port_calls")))
 
 
+def _render_active_vessels_per_hour(frame: pd.DataFrame) -> None:
+    st.subheader("Active vessels per hour")
+    if frame.empty:
+        empty_state(NO_DAILY)
+        return
+
+    chart = (
+        alt.Chart(frame)
+        .mark_line(color=ACCENT, strokeWidth=2)
+        .encode(
+            x=alt.X(
+                "hour_label:N",
+                title="Hour of day (UTC)",
+                axis=alt.Axis(labelAngle=0),
+            ),
+            y=alt.Y("active_vessels:Q", title="Vessels"),
+            tooltip=[
+                alt.Tooltip("hour_label:N", title="Hour"),
+                alt.Tooltip(
+                    "active_vessels:Q", title="Vessels", format=","
+                ),
+            ],
+        )
+    )
+    st.altair_chart(finalize_chart(chart), width="stretch")
+
+
 def _render_active_vessels(frame: pd.DataFrame) -> None:
     st.subheader("Active vessels per day")
     if frame.empty:
@@ -147,6 +179,33 @@ def _render_active_vessels(frame: pd.DataFrame) -> None:
                 alt.Tooltip("date:T", title="Date", format="%Y-%m-%d"),
                 alt.Tooltip(
                     "active_vessels:Q", title="Vessels", format=","
+                ),
+            ],
+        )
+    )
+    st.altair_chart(finalize_chart(chart), width="stretch")
+
+
+def _render_distance_per_hour(frame: pd.DataFrame) -> None:
+    st.subheader("Distance per hour")
+    if frame.empty:
+        empty_state(NO_DAILY)
+        return
+
+    chart = (
+        alt.Chart(frame)
+        .mark_line(color=ACCENT, strokeWidth=2)
+        .encode(
+            x=alt.X(
+                "hour_label:N",
+                title="Hour of day (UTC)",
+                axis=alt.Axis(labelAngle=0),
+            ),
+            y=alt.Y("distance_nm:Q", title="Distance (nm)"),
+            tooltip=[
+                alt.Tooltip("hour_label:N", title="Hour"),
+                alt.Tooltip(
+                    "distance_nm:Q", title="Distance (nm)", format=",.1f"
                 ),
             ],
         )
@@ -175,6 +234,41 @@ def _render_distance(frame: pd.DataFrame) -> None:
                 alt.Tooltip(
                     "distance_nm:Q", title="Distance (nm)", format=",.1f"
                 ),
+            ],
+        )
+    )
+    st.altair_chart(finalize_chart(chart), width="stretch")
+
+
+def _render_activity_minutes_per_hour(frame: pd.DataFrame) -> None:
+    st.subheader("Activity minutes per hour by movement type")
+    if frame.empty:
+        empty_state(NO_DAILY)
+        return
+
+    chart = (
+        alt.Chart(frame)
+        .mark_bar()
+        .encode(
+            x=alt.X(
+                "hour_label:N",
+                title="Hour of day (UTC)",
+                axis=alt.Axis(labelAngle=0),
+            ),
+            y=alt.Y("minutes:Q", title="Minutes", stack="zero"),
+            color=alt.Color(
+                "movement_type:N",
+                title=None,
+                sort=MOVEMENT_ORDER,
+                scale=alt.Scale(
+                    domain=MOVEMENT_ORDER,
+                    range=[MOVEMENT_COLORS[item] for item in MOVEMENT_ORDER],
+                ),
+            ),
+            tooltip=[
+                alt.Tooltip("hour_label:N", title="Hour"),
+                alt.Tooltip("movement_type:N", title="Movement type"),
+                alt.Tooltip("minutes:Q", title="Minutes", format=",.1f"),
             ],
         )
     )
@@ -216,6 +310,37 @@ def _render_activity_minutes(frame: pd.DataFrame) -> None:
     st.altair_chart(finalize_chart(chart), width="stretch")
 
 
+def _render_port_calls_per_hour(frame: pd.DataFrame) -> None:
+    st.subheader("Port calls per hour")
+    if frame.empty:
+        empty_state(NO_CALLS)
+        return
+
+    max_calls = float(frame["port_calls"].max())
+    base = alt.Chart(frame).encode(
+        x=alt.X(
+            "hour_label:N",
+            title="Hour of day (UTC)",
+            axis=alt.Axis(labelAngle=0),
+        ),
+        y=alt.Y(
+            "port_calls:Q",
+            title="Port calls",
+            scale=alt.Scale(domainMax=max_calls * 1.18),
+        ),
+        tooltip=[
+            alt.Tooltip("hour_label:N", title="Hour"),
+            alt.Tooltip("port_calls:Q", title="Port calls", format=","),
+        ],
+    )
+    chart = base.mark_bar(color=ACCENT)
+    if len(frame) <= 14:
+        chart = chart + base.mark_text(dy=-6, color=TEXT).encode(
+            text=alt.Text("port_calls:Q", format=",")
+        )
+    st.altair_chart(finalize_chart(chart), width="stretch")
+
+
 def _render_port_calls(frame: pd.DataFrame) -> None:
     st.subheader("Port calls per day")
     if frame.empty:
@@ -244,6 +369,35 @@ def _render_port_calls(frame: pd.DataFrame) -> None:
         chart = chart + base.mark_text(dy=-6, color=TEXT).encode(
             text=alt.Text("port_calls:Q", format=",")
         )
+    st.altair_chart(finalize_chart(chart), width="stretch")
+
+
+def _render_signal_gaps_per_hour(frame: pd.DataFrame) -> None:
+    st.subheader("Signal gap minutes per hour")
+    if frame.empty:
+        empty_state(NO_DAILY)
+        return
+
+    chart = (
+        alt.Chart(frame)
+        .mark_line(color=ACCENT, strokeWidth=2)
+        .encode(
+            x=alt.X(
+                "hour_label:N",
+                title="Hour of day (UTC)",
+                axis=alt.Axis(labelAngle=0),
+            ),
+            y=alt.Y("signal_gap_minutes:Q", title="Signal gap minutes"),
+            tooltip=[
+                alt.Tooltip("hour_label:N", title="Hour"),
+                alt.Tooltip(
+                    "signal_gap_minutes:Q",
+                    title="Signal gap minutes",
+                    format=",.1f",
+                ),
+            ],
+        )
+    )
     st.altair_chart(finalize_chart(chart), width="stretch")
 
 

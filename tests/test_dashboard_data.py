@@ -106,17 +106,23 @@ class DashboardDataTest(unittest.TestCase):
         self.assertEqual(len(result.latest_positions), 1)
         self.assertEqual(result.latest_positions.loc[0, "vessel_name"], "BETA")
         self.assertEqual(len(result.active_vessels_per_day), 1)
+        self.assertEqual(len(result.active_vessels_per_hour), 1)
+        self.assertEqual(len(result.positions_per_hour), 1)
+        self.assertEqual(len(result.port_calls_per_hour), 1)
 
     def test_overview_no_match_returns_empty_frames(self) -> None:
         result = data.load_overview(date(2024, 1, 1), date(2024, 1, 2), "ZZZ")
         self.assertIsInstance(result, data.OverviewData)
         self.assertEqual(result.kpis["positions"], 0)
         self.assertEqual(result.kpis["port_calls"], 0)
+        self.assertTrue(result.positions_per_hour.empty)
         self.assertTrue(result.positions_per_day.empty)
+        self.assertTrue(result.active_vessels_per_hour.empty)
         self.assertTrue(result.active_vessels_per_day.empty)
         self.assertTrue(result.transponder_counts.empty)
         self.assertTrue(result.area_counts.empty)
         self.assertTrue(result.latest_positions.empty)
+        self.assertTrue(result.port_calls_per_hour.empty)
         self.assertTrue(result.port_calls_per_day.empty)
         self.assertEqual(
             result.kpis["latest_position"],

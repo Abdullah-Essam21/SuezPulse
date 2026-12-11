@@ -142,6 +142,7 @@ class DashboardPortsTest(unittest.TestCase):
         no_match = self._calls(search="ZZZ")
         self.assertEqual(no_match.kpis["port_calls"], 0)
         self.assertTrue(no_match.ports_map.empty)
+        self.assertTrue(no_match.calls_per_hour.empty)
         self.assertTrue(no_match.calls_per_day.empty)
         self.assertTrue(no_match.confidence_counts.empty)
         self.assertTrue(no_match.match_counts.empty)
@@ -169,6 +170,15 @@ class DashboardPortsTest(unittest.TestCase):
             [120.0, 30.0],
         )
 
+        self.assertEqual(len(result.calls_per_hour), 2)
+        self.assertEqual(
+            [int(value) for value in result.calls_per_hour["hour"]],
+            [1, 12],
+        )
+        self.assertEqual(
+            [int(value) for value in result.calls_per_hour["port_calls"]],
+            [1, 2],
+        )
         self.assertEqual(len(result.calls_per_day), 2)
         self.assertEqual(
             [int(value) for value in result.calls_per_day["port_calls"]],
